@@ -291,7 +291,8 @@ jobs:
       - name: Show diff
         if: failure()
         run: |
-          Get-Content ..\pgroonga.build\regression.diffs
+          Get-Content ..\pgroonga.build\regression.diffs -ErrorAction SilentlyContinue
+          Get-Content ..\pgroonga.build\wal\regression.diffs -ErrorAction SilentlyContinue
       - name: Show postgresql.log
         if: failure()
         run: |

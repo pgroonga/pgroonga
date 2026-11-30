@@ -14,7 +14,26 @@ run()
   fi
 }
 
+# Tests in sql/wal/ need pgroonga.enable_wal = on in postgresql.conf.
+# So they are run separately with a temporary instance that uses
+# test/regression-wal.conf. Their results are written to ${BUILD_DIR}/wal/.
 test_names=""
+wal_test_names=""
+add_test_name()
+{
+  local test_name="$1"
+  case "${test_name}" in
+    wal/*)
+      mkdir -p ${BUILD_DIR}/wal/results/$(dirname ${test_name})
+      wal_test_names="${wal_test_names} ${test_name}"
+      ;;
+    *)
+      mkdir -p ${BUILD_DIR}/results/$(dirname ${test_name})
+      test_names="${test_names} ${test_name}"
+      ;;
+  esac
+}
+
 while [ $# -gt 0 ]; do
   arg="$1"
   shift
@@ -27,18 +46,16 @@ while [ $# -gt 0 ]; do
         mkdir -p ${expected_dir}
         touch ${expected_path}
       fi
-      mkdir -p ${BUILD_DIR}/results/$(dirname ${test_name})
-      test_names="${test_names[@]} ${test_name}"
+      add_test_name ${test_name}
       ;;
     *)
       if [ -d "${arg}" ]; then
         for test_path in $(find ${arg} -name "*.sql"); do
           test_name=$(echo "${test_path}" | sed -E -e 's,^sql/|\.sql,,g')
-          mkdir -p ${BUILD_DIR}/results/$(dirname ${test_name})
-          test_names="${test_names[@]} ${test_name}"
+          add_test_name ${test_name}
         done
       else
-        test_names="${test_names[@]} ${arg}"
+        add_test_name ${arg}
       fi
       ;;
   esac
@@ -55,26 +72,52 @@ if diff --help | grep -q color; then
   PG_REGRESS_DIFF_OPTS="${PG_REGRESS_DIFF_OPTS} --color=always"
 fi
 export PG_REGRESS_DIFF_OPTS
-extra_regress_opts=()
-if [ -n "${TEMP_INSTANCE:-}" ]; then
-  extra_regress_opts+=("--temp-instance=${TEMP_INSTANCE}")
-fi
-if [ -n "${test_names}" ]; then
-  pg_regress=$(pg_config --pkglibdir)/pgxs/src/test/regress/pg_regress
+pg_regress=$(pg_config --pkglibdir)/pgxs/src/test/regress/pg_regress
+run_pg_regress()
+{
+  local output_dir="$1"
+  shift
   ${pg_regress} \
     --bindir $(pg_config --bindir) \
     --dlpath ${BUILD_DIR} \
     --inputdir ${top_source_dir} \
-    --outputdir ${BUILD_DIR} \
+    --outputdir ${output_dir} \
     --launcher ${source_dir}/short-pgappname \
     --load-extension pgroonga \
-    "${extra_regress_opts[@]}" \
-    ${test_names}
-else
+    "$@"
+  local success=$?
+  if [ ${success} != 0 ]; then
+    cat ${output_dir}/regression.diffs
+  fi
+  return ${success}
+}
+
+if [ -z "${test_names}" ] && [ -z "${wal_test_names}" ]; then
   meson test -C ${BUILD_DIR} -v
+  success=$?
+  if [ ${success} != 0 ]; then
+    cat ${BUILD_DIR}/regression.diffs ${BUILD_DIR}/wal/regression.diffs \
+      2> /dev/null
+  fi
+  exit ${success}
 fi
-success=$?
-if [ $success != 0 ]; then
-  cat ${BUILD_DIR}/regression.diffs
+
+success=0
+if [ -n "${test_names}" ]; then
+  extra_regress_opts=()
+  if [ -n "${TEMP_INSTANCE:-}" ]; then
+    extra_regress_opts+=("--temp-instance=${TEMP_INSTANCE}")
+  fi
+  run_pg_regress ${BUILD_DIR} "${extra_regress_opts[@]}" ${test_names} ||
+    success=$?
 fi
-exit $success
+if [ -n "${wal_test_names}" ]; then
+  run_pg_regress ${BUILD_DIR}/wal \
+    --temp-instance=${BUILD_DIR}/wal/tmp_check \
+    --temp-config=${source_dir}/regression-wal.conf \
+    --encoding=UTF8 \
+    --no-locale \
+    ${wal_test_names} ||
+    success=$?
+fi
+exit ${success}

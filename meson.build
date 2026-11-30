@@ -627,11 +627,12 @@ if get_option('test')
 
   prepare_test = custom_target(
     'prepare',
-    output: 'schedule',
+    output: ['schedule', 'schedule-wal'],
     command: [
       ruby,
       meson.current_source_dir() / 'test' / 'prepare.rb',
-      '@OUTPUT@'
+      '@OUTPUT0@',
+      '@OUTPUT1@',
     ],
     env: {
       'BUILD_DIR': meson.current_build_dir(),
@@ -639,7 +640,8 @@ if get_option('test')
     build_always_stale: true
   )
 
-  schedule = prepare_test.full_path()
+  schedule = prepare_test[0].full_path()
+  schedule_wal = prepare_test[1].full_path()
   if host_machine.system() == 'windows'
     launcher = meson.current_source_dir() / 'test' / 'short-pgappname.bat'
   else
@@ -667,6 +669,35 @@ if get_option('test')
       pgroonga_standby_maintainer,
       pgroonga_wal_applier,
       pgroonga_wal_resource_manager,
+      prepare_test
+    ],
+    timeout: 600,
+    suite: 'regression',
+    workdir: meson.current_source_dir(),
+  )
+  # Tests in sql/wal/ need pgroonga.enable_wal = on in postgresql.conf.
+  # So they are run with a temporary instance that enables it.
+  test('regression-wal',
+    pg_regress,
+    args: [
+      '--bindir', pg_bindir,
+      '--dlpath', meson.current_build_dir(),
+      '--inputdir', meson.current_source_dir(),
+      '--outputdir', meson.current_build_dir() / 'wal',
+      '--launcher', launcher,
+      '--load-extension', meson.project_name(),
+      '--temp-instance', meson.current_build_dir() / 'wal' / 'tmp_check',
+      '--temp-config',
+      meson.current_source_dir() / 'test' / 'regression-wal.conf',
+      '--encoding', 'UTF8',
+      '--no-locale',
+      '--schedule', schedule_wal
+    ],
+    env: {
+      'PG_REGRESS_DIFF_OPTS': '-u --color=always',
+    },
+    depends: [
+      pgroonga,
       prepare_test
     ],
     timeout: 600,
