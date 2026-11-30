@@ -1,0 +1,9 @@
+-- To load PGroonga
+SELECT pgroonga_command('status')::json->0->0;
+ ?column? 
+----------
+ 0
+(1 row)
+
+SET pgroonga.enable_wal_resource_manager = on;
+ERROR:  parameter "pgroonga.enable_wal_resource_manager" cannot be changed now
