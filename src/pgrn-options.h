@@ -5,6 +5,8 @@
 #include <postgres.h>
 #include <utils/rel.h>
 
+extern bool PGrnEnablePlugins;
+
 typedef enum
 {
 	PGRN_OPTION_USE_CASE_UNKNOWN,

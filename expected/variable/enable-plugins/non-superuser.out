@@ -1,0 +1,13 @@
+-- To load PGroonga
+SELECT pgroonga_command('status')::json->0->0;
+ ?column? 
+----------
+ 0
+(1 row)
+
+CREATE USER alice NOLOGIN;
+SET SESSION AUTHORIZATION alice;
+SET pgroonga.enable_plugins = on;
+ERROR:  permission denied to set parameter "pgroonga.enable_plugins"
+RESET SESSION AUTHORIZATION;
+DROP USER alice;

@@ -1,0 +1,11 @@
+CREATE TABLE memos (
+  id integer,
+  content text
+);
+SET pgroonga.enable_plugins = off;
+CREATE INDEX pgrn_index ON memos
+ USING pgroonga (content)
+  WITH (plugins = 'query_expanders/tsv');
+ERROR:  pgroonga: [option][plugins][validate] plugins option is disabled: <query_expanders/tsv>
+HINT:  A superuser can enable it by pgroonga.enable_plugins.
+DROP TABLE memos;
