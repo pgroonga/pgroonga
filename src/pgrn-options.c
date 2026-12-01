@@ -9,6 +9,8 @@
 
 #include <access/reloptions.h>
 
+bool PGrnEnablePlugins = true;
+
 static const char *PGRN_LEXICON_TYPE_HASH_TABLE = "hash_table";
 static const char *PGRN_LEXICON_TYPE_PATRICIA_TRIE = "patricia_trie";
 static const char *PGRN_LEXICON_TYPE_DOUBLE_ARRAY_TRIE = "double_array_trie";
@@ -302,6 +304,20 @@ PGrnOptionValidatePlugin(const char *name, size_t nameSize, void *data)
 static void
 PGrnOptionValidatePlugins(const char *names)
 {
+	if (PGrnIsNoneValue(names))
+		return;
+
+	if (!PGrnEnablePlugins)
+	{
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("pgroonga: [option][plugins][validate] "
+						"plugins option is disabled: <%s>",
+						names),
+				 errhint("A superuser can enable it by "
+						 "pgroonga.enable_plugins.")));
+	}
+
 	PGrnOptionParseNames(names, PGrnOptionValidatePlugin, NULL);
 }
 

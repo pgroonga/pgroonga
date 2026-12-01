@@ -5,6 +5,7 @@
 #include "pgrn-global.h"
 #include "pgrn-groonga.h"
 #include "pgrn-log-level.h"
+#include "pgrn-options.h"
 #include "pgrn-row-level-security.h"
 #include "pgrn-trace-log.h"
 #include "pgrn-value.h"
@@ -595,6 +596,19 @@ PGrnInitializeVariables(void)
 							 &PGrnEnableParallelBuildCopy,
 							 PGrnEnableParallelBuildCopy,
 							 PGC_USERSET,
+							 0,
+							 NULL,
+							 NULL,
+							 NULL);
+
+	DefineCustomBoolVariable("pgroonga.enable_plugins",
+							 "Enable plugins option for PGroonga indexes.",
+							 "Plugins can execute arbitrary code. "
+							 "Disable this to prevent non-superusers "
+							 "from using the plugins index option.",
+							 &PGrnEnablePlugins,
+							 PGrnEnablePlugins,
+							 PGC_SUSET,
 							 0,
 							 NULL,
 							 NULL,
