@@ -9158,6 +9158,69 @@ PGrnCostEstimateUpdateSelectivityOne(PlannerInfo *root,
 	PGrnSearchDataFree(&data);
 }
 
+static bool
+PGrnCostEstimateHasGroongaSpecificQual(Relation index,
+									   PlannerInfo *root,
+									   IndexPath *path,
+									   bool *hasConstOpExpr)
+{
+	IndexOptInfo *indexInfo = path->indexinfo;
+	List *quals = get_quals_from_indexclauses(path->indexclauses);
+	ListCell *cell;
+	bool hasGroongaSpecific = false;
+
+	*hasConstOpExpr = false;
+	foreach (cell, quals)
+	{
+		Node *clause = (Node *) lfirst(cell);
+		RestrictInfo *info;
+		OpExpr *expr;
+		Node *leftNode;
+		Node *rightNode;
+		int i;
+		int nthAttribute = InvalidAttrNumber;
+
+		if (!IsA(clause, RestrictInfo))
+			continue;
+		info = (RestrictInfo *) clause;
+		if (!IsA(info->clause, OpExpr))
+			continue;
+
+		expr = (OpExpr *) info->clause;
+		leftNode = get_leftop(info->clause);
+		rightNode = get_rightop(info->clause);
+		if (IsA(leftNode, Var))
+		{
+			Var *var = (Var *) leftNode;
+			for (i = 0; i < indexInfo->ncolumns; i++)
+			{
+				if (indexInfo->indexkeys[i] == var->varattno)
+				{
+					nthAttribute = i + 1;
+					break;
+				}
+			}
+		}
+		if (AttributeNumberIsValid(nthAttribute))
+		{
+			int strategy;
+			Oid leftType;
+			Oid rightType;
+			Oid opFamily = index->rd_opfamily[nthAttribute - 1];
+			get_op_opfamily_properties(
+				expr->opno, opFamily, false, &strategy, &leftType, &rightType);
+			if (strategy > PGrnGreaterStrategyNumber)
+				hasGroongaSpecific = true;
+		}
+		if (rightNode &&
+			IsA(estimate_expression_value(root, rightNode), Const))
+		{
+			*hasConstOpExpr = true;
+		}
+	}
+	return hasGroongaSpecific;
+}
+
 static void
 PGrnCostEstimateUpdateSelectivity(Relation index,
 								  PlannerInfo *root,
@@ -9198,11 +9261,34 @@ pgroonga_costestimate_internal(Relation index,
 {
 	List *indexQuals;
 	List *quals;
-	PGrnCostEstimateUpdateSelectivity(index, root, path);
+	bool hasConstOpExpr = false;
+	bool hasGroongaSpecific =
+		PGrnCostEstimateHasGroongaSpecificQual(
+			index, root, path, &hasConstOpExpr);
+
+	if (hasConstOpExpr)
+	{
+		PGrnCostEstimateUpdateSelectivity(index, root, path);
+	}
 	indexQuals = get_quals_from_indexclauses(path->indexclauses);
 	quals = add_predicate_to_index_quals(path->indexinfo, indexQuals);
 	*indexSelectivity = clauselist_selectivity(
 		root, quals, path->indexinfo->rel->relid, JOIN_INNER, NULL);
+
+	if (!hasGroongaSpecific && path->indexclauses != NIL)
+	{
+		GenericCosts costs;
+		MemSet(&costs, 0, sizeof(costs));
+		genericcostestimate(root, path, loopCount, &costs);
+		*indexStartupCost =
+			costs.indexStartupCost + (random_page_cost * 2.0);
+		*indexTotalCost =
+			costs.indexTotalCost + (random_page_cost * 2.0) +
+			(path->indexinfo->ncolumns * cpu_index_tuple_cost * 10.0);
+		*indexCorrelation = 0.0;
+		*indexPages = Max(costs.numIndexPages, 1.0);
+		return;
+	}
 
 	*indexStartupCost = 0.0; /* TODO */
 	*indexTotalCost = 0.0;   /* TODO */
