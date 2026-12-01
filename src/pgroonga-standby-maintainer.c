@@ -13,6 +13,7 @@
 #include <postmaster/bgworker.h>
 #include <storage/ipc.h>
 #include <storage/latch.h>
+#include <tcop/tcopprot.h>
 #include <utils/guc.h>
 #include <utils/snapmgr.h>
 #include <utils/wait_event.h>
@@ -124,6 +125,13 @@ pgroonga_standby_maintainer_apply_wal(Datum databaseInfoDatum)
 	Oid databaseOid;
 	Oid tableSpaceOid;
 
+	/* The default SIGTERM handler for background workers,
+	 * bgworker_die(), reports FATAL in the signal handler. It may
+	 * deadlock when the signal interrupts code that holds a lock such
+	 * as initializing Groonga (it may call dlclose()). We use die()
+	 * that processes the termination request at
+	 * CHECK_FOR_INTERRUPTS() instead. */
+	pqsignal(SIGTERM, die);
 	BackgroundWorkerUnblockSignals();
 
 	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
@@ -157,6 +165,9 @@ pgroonga_standby_maintainer_maintain(Datum databaseInfoDatum)
 	Oid databaseOid;
 	Oid tableSpaceOid;
 
+	/* See pgroonga_standby_maintainer_apply_wal() for why we use
+	 * die(). */
+	pqsignal(SIGTERM, die);
 	BackgroundWorkerUnblockSignals();
 
 	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
