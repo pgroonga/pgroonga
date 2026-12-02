@@ -21,7 +21,11 @@ PGDLLEXPORT PG_FUNCTION_INFO_V1(pgroonga_language_model_vectorize);
 void
 PGrnInitializeLanguageModelVectorize(void)
 {
-	loader = grn_language_model_loader_open(ctx);
+	/* We open the loader lazily in PGrnLanguageModelLoad() because
+	 * grn_language_model_loader_open() initializes llama.cpp and loads
+	 * all ggml backends. It's needed only when
+	 * pgroonga_language_model_vectorize() is used. */
+	loader = NULL;
 	GRN_FLOAT32_INIT(&vector, GRN_OBJ_VECTOR);
 	GRN_TEXT_INIT(&currentModelName, 0);
 }
@@ -44,6 +48,8 @@ PGrnLanguageModelClose(void)
 static grn_rc
 PGrnLanguageModelLoad(const char *modelName)
 {
+	if (!loader)
+		loader = grn_language_model_loader_open(ctx);
 	grn_language_model_loader_set_model(
 		ctx, loader, modelName, strlen(modelName));
 

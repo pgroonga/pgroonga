@@ -104,6 +104,18 @@ PGrnOptionEnsureLexicon(const char *context)
 	PGrnCheck("options: %s: failed to create a temporary lexicon", context);
 }
 
+/* We open the loader lazily because grn_language_model_loader_open()
+ * initializes llama.cpp and loads all ggml backends. It's needed only
+ * for semantic search. */
+static void
+PGrnOptionEnsureLanguageModelLoader(void)
+{
+	if (languageModelLoader)
+		return;
+
+	languageModelLoader = grn_language_model_loader_open(ctx);
+}
+
 static void
 PGrnOptionValidateTokenizer(const char *rawTokenizer)
 {
@@ -526,6 +538,7 @@ PGrnOptionValidateModel(const char *rawModel)
 					"%s Groonga's Faiss support isn't enabled",
 					tag);
 
+	PGrnOptionEnsureLanguageModelLoader();
 	grn_language_model_loader_set_model(
 		ctx, languageModelLoader, rawModel, strlen(rawModel));
 #if GRN_VERSION_OR_LATER(15, 2, 1)
@@ -548,7 +561,7 @@ PGrnInitializeOptions(void)
 	const LOCKMODE lock_mode = ShareUpdateExclusiveLock;
 
 	lexicon = NULL;
-	languageModelLoader = grn_language_model_loader_open(ctx);
+	languageModelLoader = NULL;
 	PGrnReloptionKind = add_reloption_kind();
 
 	add_string_reloption(PGrnReloptionKind,
@@ -757,6 +770,7 @@ PGrnResolveOptionValuesTokenizer(PGrnOptions *options,
 
 		PGrnCodeColumnNameEncode(name->data, codeColumnName);
 
+		PGrnOptionEnsureLanguageModelLoader();
 		grn_language_model_loader_set_model(ctx,
 											languageModelLoader,
 											resolvedOptions->modelName,
