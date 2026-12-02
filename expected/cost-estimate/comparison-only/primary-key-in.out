@@ -1,0 +1,28 @@
+CREATE TABLE items (
+  id integer PRIMARY KEY,
+  title text,
+  content text
+);
+INSERT INTO items
+  SELECT i, 'title ' || i, 'content ' || i
+    FROM generate_series(1, 10000) AS i;
+CREATE INDEX pgroonga_index ON items
+  USING pgroonga (id, title, content);
+ANALYZE items;
+EXPLAIN (COSTS OFF)
+SELECT * FROM items WHERE id IN (2, 3, 5);
+                   QUERY PLAN                    
+-------------------------------------------------
+ Index Scan using items_pkey on items
+   Index Cond: (id = ANY ('{2,3,5}'::integer[]))
+(2 rows)
+
+SELECT * FROM items WHERE id IN (2, 3, 5);
+ id |  title  |  content  
+----+---------+-----------
+  2 | title 2 | content 2
+  3 | title 3 | content 3
+  5 | title 5 | content 5
+(3 rows)
+
+DROP TABLE items;
