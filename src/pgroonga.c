@@ -9258,7 +9258,13 @@ pgroonga_costestimate_internal(Relation index,
 	bool haveGroongaSpecific = PGrnCostEstimateHaveGroongaSpecificQual(
 		index, root, path, &haveConstOpExpr);
 
-	if (haveConstOpExpr)
+	/* We use PostgreSQL's statistics for B-tree compatible operators
+	 * such as "=" like B-tree. We can compare costs with other indexes
+	 * such as a B-tree index with the same selectivity. Groonga's
+	 * estimation may not be available. For example, Groonga built
+	 * without mruby always returns the number of all records and we
+	 * use a fixed selectivity for the case. */
+	if (haveGroongaSpecific && haveConstOpExpr)
 	{
 		PGrnCostEstimateUpdateSelectivity(index, root, path);
 	}
