@@ -24,7 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         postgresql-version:
-          - "14"
           - "15"
           - "16"
           - "17"
