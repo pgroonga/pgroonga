@@ -158,6 +158,7 @@ jobs:
         if: failure()
         run: |
           cat ../pgroonga.build/regression.diffs || :
+          cat ../pgroonga.build/wal/regression.diffs || :
       - name: Show pgroonga.log
         if: failure()
         run: |
