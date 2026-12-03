@@ -295,7 +295,7 @@ pgroonga_standby_maintainer_maintain(Datum databaseInfoDatum)
 			worker->bgw_main_arg = databaseInfoDatum;
 			worker->bgw_notify_pid = MyProcPid;
 
-			while (nRunningWorkers >= nMaxWorkers)
+			while (true)
 			{
 				int events;
 				uint64 j;
@@ -316,17 +316,21 @@ pgroonga_standby_maintainer_maintain(Datum databaseInfoDatum)
 						nRunningWorkers--;
 					}
 				}
+				if (nRunningWorkers < nMaxWorkers)
+					break;
 
 				events =
 					WaitLatch(MyLatch,
 							  WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
 							  60 * 1000,
 							  WAIT_EVENT_BGWORKER_SHUTDOWN);
+				ResetLatch(MyLatch);
 				if (events & WL_EXIT_ON_PM_DEATH)
 				{
 					error = true;
 					break;
 				}
+				CHECK_FOR_INTERRUPTS();
 			}
 			if (error)
 				break;
