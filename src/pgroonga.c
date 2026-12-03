@@ -9158,6 +9158,62 @@ PGrnCostEstimateUpdateSelectivityOne(PlannerInfo *root,
 	PGrnSearchDataFree(&data);
 }
 
+static bool
+PGrnCostEstimateHaveGroongaSpecificQual(Relation index,
+										PlannerInfo *root,
+										IndexPath *path,
+										bool *haveConstOpExpr)
+{
+	ListCell *cell;
+	bool haveGroongaSpecific = false;
+
+	*haveConstOpExpr = false;
+	foreach (cell, path->indexclauses)
+	{
+		IndexClause *indexClause = lfirst_node(IndexClause, cell);
+		Oid opFamily = index->rd_opfamily[indexClause->indexcol];
+		ListCell *qualCell;
+
+		foreach (qualCell, indexClause->indexquals)
+		{
+			RestrictInfo *info = lfirst_node(RestrictInfo, qualCell);
+			Oid opno;
+			int strategy;
+
+			if (IsA(info->clause, OpExpr))
+			{
+				Node *rightNode = get_rightop(info->clause);
+				opno = ((OpExpr *) (info->clause))->opno;
+				if (rightNode &&
+					IsA(estimate_expression_value(root, rightNode), Const))
+				{
+					*haveConstOpExpr = true;
+				}
+			}
+			else if (IsA(info->clause, ScalarArrayOpExpr))
+			{
+				opno = ((ScalarArrayOpExpr *) (info->clause))->opno;
+			}
+			else
+			{
+				/* We don't know this clause. We assume that this is
+				 * a PGroonga specific clause to keep the existing
+				 * cost estimation. */
+				haveGroongaSpecific = true;
+				continue;
+			}
+
+			strategy = get_op_opfamily_strategy(opno, opFamily);
+			if (!(PGrnLessStrategyNumber <= strategy &&
+				  strategy <= PGrnGreaterStrategyNumber))
+			{
+				haveGroongaSpecific = true;
+			}
+		}
+	}
+	return haveGroongaSpecific;
+}
+
 static void
 PGrnCostEstimateUpdateSelectivity(Relation index,
 								  PlannerInfo *root,
@@ -9198,11 +9254,91 @@ pgroonga_costestimate_internal(Relation index,
 {
 	List *indexQuals;
 	List *quals;
-	PGrnCostEstimateUpdateSelectivity(index, root, path);
+	bool haveConstOpExpr = false;
+	bool haveGroongaSpecific = PGrnCostEstimateHaveGroongaSpecificQual(
+		index, root, path, &haveConstOpExpr);
+
+	/* We use PostgreSQL's statistics for B-tree compatible operators
+	 * such as "=" like B-tree. We can compare costs with other indexes
+	 * such as a B-tree index with the same selectivity. Groonga's
+	 * estimation may not be available. For example, Groonga built
+	 * without mruby always returns the number of all records and we
+	 * use a fixed selectivity for the case. */
+	if (haveGroongaSpecific && haveConstOpExpr)
+	{
+		PGrnCostEstimateUpdateSelectivity(index, root, path);
+	}
 	indexQuals = get_quals_from_indexclauses(path->indexclauses);
 	quals = add_predicate_to_index_quals(path->indexinfo, indexQuals);
 	*indexSelectivity = clauselist_selectivity(
 		root, quals, path->indexinfo->rel->relid, JOIN_INNER, NULL);
+
+	/* If there are only B-tree compatible operators such as "=", we
+	 * use non-zero costs. Other indexes such as a primary key index
+	 * can be used for this case. They may be faster than PGroonga.
+	 * pgroonga_score() isn't important for this case because there
+	 * are no full text search conditions.
+	 *
+	 * We use 0 costs for PGroonga specific operators such as "&@~"
+	 * to prefer PGroonga. If PGroonga isn't used for them,
+	 * pgroonga_score() doesn't work. */
+	if (!haveGroongaSpecific && path->indexclauses != NIL)
+	{
+		/* One page of a B-tree index for one integer column without
+		 * duplicated values has 364 tuples in our measurement. */
+		const double nBTreeIntegerTuplesPerPage = 364;
+		/* The same value as DEFAULT_PAGE_CPU_MULTIPLIER in
+		 * selfuncs.c. It's not exported. */
+		const double pageCPUMultiplier = 50.0;
+		/* See the comment for scanOverheadCost for details. */
+		const double nScanOverheadBTreePages = 10;
+		IndexOptInfo *indexInfo = path->indexinfo;
+		BlockNumber nOriginalPages = indexInfo->pages;
+		GenericCosts costs;
+		Cost scanOverheadCost;
+
+		/* genericcostestimate() estimates the number of index pages
+		 * to be read by the number of pages of the index. But it
+		 * doesn't reflect the data in Groonga because PGroonga
+		 * stores data in Groonga not PostgreSQL. It's 0 or the
+		 * number of pages for PGroonga's WAL
+		 * (pgroonga.enable_wal). So genericcostestimate() can't
+		 * estimate the number of index pages to be read for the
+		 * number of matched records and the number of elements for
+		 * ScalarArrayOpExpr.
+		 *
+		 * We assume that a PGroonga index has the same number of
+		 * pages as a B-tree index for one integer column with the
+		 * same number of tuples. */
+		indexInfo->pages = ceil(indexInfo->tuples / nBTreeIntegerTuplesPerPage);
+		MemSet(&costs, 0, sizeof(costs));
+		genericcostestimate(root, path, loopCount, &costs);
+		indexInfo->pages = nOriginalPages;
+
+		/* PGroonga has a large overhead for each scan. It creates
+		 * and removes a temporary result table that uses mmap() for
+		 * each scan. It doesn't depend on the number of records.
+		 * Looking up a record by PGroonga is about 10 times slower
+		 * than B-tree in our benchmark. (It's about 100 times slower
+		 * with transparent huge pages "always" because Groonga
+		 * zero-fills huge pages for each search.) We use costs for
+		 * processing 10 B-tree pages for it. It's a conservative
+		 * value but it's enough to prefer B-tree for this case.
+		 *
+		 * We should revisit this when Groonga reduces the overhead.
+		 *
+		 * We don't multiply this by the number of elements in an
+		 * array for ScalarArrayOpExpr because PGroonga processes
+		 * all elements by one Groonga search. */
+		scanOverheadCost =
+			nScanOverheadBTreePages * pageCPUMultiplier * cpu_operator_cost;
+
+		*indexStartupCost = costs.indexStartupCost + scanOverheadCost;
+		*indexTotalCost = costs.indexTotalCost + scanOverheadCost;
+		*indexCorrelation = 0.0;
+		*indexPages = costs.numIndexPages;
+		return;
+	}
 
 	*indexStartupCost = 0.0; /* TODO */
 	*indexTotalCost = 0.0;   /* TODO */
