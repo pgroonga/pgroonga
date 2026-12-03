@@ -91,6 +91,39 @@ pgroonga_crash_safer.log_level = debug
                    run_sql_standby(status_sql, may_wait_crash_safer_preparing: true))
     end
 
+    # We can't reindex on standby. Standby recovers Groonga's database
+    # by applying PGroonga's WAL.
+    test "not reindex" do
+      run_sql("CREATE TABLE memos (content text);")
+      run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
+      run_sql("INSERT INTO memos VALUES ('PGroonga is good!');")
+      @postgresql_standby.wait_replay(@postgresql.current_wal_lsn)
+      stop_postgres_standby
+      standby_test_db_dir = File.join(@postgresql_standby.dir,
+                                      "base",
+                                      File.basename(@test_db_dir))
+      File.open(File.join(standby_test_db_dir, "pgrn"), "w") do |pgrn|
+        pgrn.puts("Broken")
+      end
+      start_postgres_standby
+      sql = <<-SQL
+SET enable_seqscan = no;
+SELECT * FROM memos WHERE content &@~ 'PGroonga';
+      SQL
+      assert_equal([<<-OUTPUT, ""],
+#{sql}
+      content      
+-------------------
+ PGroonga is good!
+(1 row)
+
+      OUTPUT
+                   run_sql_standby(sql, may_wait_crash_safer_preparing: true))
+      assert_equal([],
+                   @postgresql_standby.read_log.lines.grep(
+                     /cannot execute REINDEX during recovery/))
+    end
+
     sub_test_case "max_wal_size" do
       def additional_configurations
         super + <<-CONFIG

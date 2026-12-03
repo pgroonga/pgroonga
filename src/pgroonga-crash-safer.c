@@ -463,11 +463,8 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	/* Only on the primary. */
 	bool needResetPosition = isPrimary;
 	/* We can't reindex on standby. Standby recovers Groonga's database by
-	 * applying PGroonga's WAL instead. We must not recreate the recovered
-	 * database on the next start because PGroonga's WAL may be
-	 * overwritten after that. So we use the reindexing file only on the
-	 * primary. */
-	bool useReindexingFile = isPrimary;
+	 * applying PGroonga's WAL instead. */
+	bool canReindex = isPrimary;
 	grn_ctx ctx;
 	grn_obj *db;
 	HTAB *statuses;
@@ -531,7 +528,7 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 
 	pgrnDatabasePathExist = pgrn_file_exist(pgrnDatabasePath);
 	reindexingIsStarted =
-		useReindexingFile &&
+		canReindex &&
 		pgroonga_crash_safer_reindexing_is_started(databaseOid, tableSpaceOid);
 	if (reindexingIsStarted)
 	{
@@ -559,7 +556,7 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 					PGRN_TAG ": failed to %s database: <%s>",
 					pgrnDatabasePathExist ? "open" : "create",
 					pgrnDatabasePath);
-			if (useReindexingFile)
+			if (canReindex)
 				pgroonga_crash_safer_reindexing_start(databaseOid,
 													  tableSpaceOid);
 		}
@@ -573,7 +570,18 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 				 errmsg(PGRN_TAG ": failed to recreate Groonga database: %s",
 						ctx.errbuf)));
 		}
-		needReindex = true;
+		if (canReindex)
+		{
+			needReindex = true;
+		}
+		else
+		{
+			GRN_LOG(&ctx,
+					GRN_LOG_NOTICE,
+					PGRN_TAG ": skip reindexing on standby: %u/%u",
+					databaseOid,
+					tableSpaceOid);
+		}
 	}
 	pfree(databasePath);
 
@@ -613,9 +621,8 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 		if (RegisterDynamicBackgroundWorker(&worker, &handle))
 		{
 			WaitForBackgroundWorkerShutdown(handle);
-			if (needReindex && useReindexingFile &&
-				pgroonga_crash_safer_reindexing_is_started(databaseOid,
-														   tableSpaceOid))
+			if (needReindex && pgroonga_crash_safer_reindexing_is_started(
+								   databaseOid, tableSpaceOid))
 			{
 				GRN_LOG(&ctx,
 						GRN_LOG_WARNING,
