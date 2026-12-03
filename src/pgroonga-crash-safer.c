@@ -25,6 +25,7 @@ static grn_ctx *ctx = NULL;
 #include <miscadmin.h>
 #include <pgstat.h>
 #include <postmaster/bgworker.h>
+#include <storage/fd.h>
 #include <storage/ipc.h>
 #include <storage/latch.h>
 #include <storage/procsignal.h>
@@ -62,6 +63,17 @@ static int PGroongaCrashSaferLogLevel = GRN_LOG_DEFAULT_LEVEL;
 static int PGroongaCrashSaferMaxRecoveryThreads = 0;
 PGRN_DEFINE_LOG_LEVEL_ENTRIES(PGroongaCrashSaferLogLevelEntries);
 static const char *PGroongaCrashSaferLibraryName = "pgroonga_crash_safer";
+/* This file exists in a database directory while we recreate Groonga's
+ * database and reindex all PGroonga indexes in the database. If this
+ * file exists on start, the previous reindex was interrupted. Groonga's
+ * database may be opened successfully in the case but it doesn't have
+ * objects for some PGroonga indexes.
+ *
+ * This must not start with PGrnDatabaseBasename because
+ * PGrnDatabaseRemoveAllRelatedFiles() removes files that start with
+ * it. */
+static const char *PGroongaCrashSaferReindexingBasename =
+	"pgroonga-crash-safer-reindexing";
 
 #if PG_VERSION_NUM >= 190000
 #	define PGRN_SIGNAL_ARG_NAMES postgres_signal_arg, pg_siginfo
@@ -103,6 +115,63 @@ pgroonga_crash_safer_sigusr1(SIGNAL_ARGS)
 	procsignal_sigusr1_handler(PGRN_SIGNAL_ARG_NAMES);
 
 	PGroongaCrashSaferGotSIGUSR1 = true;
+}
+
+static void
+pgroonga_crash_safer_reindexing_path(char *path,
+									 Oid databaseOid,
+									 Oid tableSpaceOid)
+{
+	char *databasePath = GetDatabasePath(databaseOid, tableSpaceOid);
+	join_path_components(
+		path, databasePath, PGroongaCrashSaferReindexingBasename);
+	pfree(databasePath);
+}
+
+static void
+pgroonga_crash_safer_reindexing_start(Oid databaseOid, Oid tableSpaceOid)
+{
+	char path[MAXPGPATH];
+	char *databasePath;
+	int fd;
+
+	pgroonga_crash_safer_reindexing_path(path, databaseOid, tableSpaceOid);
+	fd = OpenTransientFile(path, O_CREAT | O_WRONLY | PG_BINARY);
+	if (fd < 0)
+	{
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg(PGRN_TAG ": failed to create file: <%s>: %m", path)));
+	}
+	if (CloseTransientFile(fd) != 0)
+	{
+		ereport(ERROR,
+				(errcode_for_file_access(),
+				 errmsg(PGRN_TAG ": failed to close file: <%s>: %m", path)));
+	}
+	/* This file must exist before we remove Groonga's database. */
+	fsync_fname(path, false);
+	databasePath = GetDatabasePath(databaseOid, tableSpaceOid);
+	fsync_fname(databasePath, true);
+	pfree(databasePath);
+}
+
+static bool
+pgroonga_crash_safer_reindexing_is_started(Oid databaseOid, Oid tableSpaceOid)
+{
+	char path[MAXPGPATH];
+	pgroonga_crash_safer_reindexing_path(path, databaseOid, tableSpaceOid);
+	return pgrn_file_exist(path);
+}
+
+static void
+pgroonga_crash_safer_reindexing_finish(Oid databaseOid, Oid tableSpaceOid)
+{
+	char path[MAXPGPATH];
+	pgroonga_crash_safer_reindexing_path(path, databaseOid, tableSpaceOid);
+	/* If we fail to remove this file, we just reindex again on the
+	 * next start. */
+	durable_unlink(path, WARNING);
 }
 
 static void
@@ -345,6 +414,8 @@ pgroonga_crash_safer_reindex_one(Datum databaseInfoDatum)
 	SPI_finish();
 	CommitTransactionCommand();
 
+	pgroonga_crash_safer_reindexing_finish(databaseOid, tableSpaceOid);
+
 	pgstat_report_activity(STATE_IDLE, NULL);
 
 	proc_exit(0);
@@ -386,9 +457,17 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	char *databasePath;
 	char pgrnDatabasePath[MAXPGPATH];
 	bool pgrnDatabasePathExist;
+	bool reindexingIsStarted;
 	bool needReindex = false;
+	bool isPrimary = !RecoveryInProgress();
 	/* Only on the primary. */
-	bool needResetPosition = !RecoveryInProgress();
+	bool needResetPosition = isPrimary;
+	/* We can't reindex on standby. Standby recovers Groonga's database by
+	 * applying PGroonga's WAL instead. We must not recreate the recovered
+	 * database on the next start because PGroonga's WAL may be
+	 * overwritten after that. So we use the reindexing file only on the
+	 * primary. */
+	bool useReindexingFile = isPrimary;
 	grn_ctx ctx;
 	grn_obj *db;
 	HTAB *statuses;
@@ -451,7 +530,19 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	grn_ctx_set_wal_role(&ctx, GRN_WAL_ROLE_PRIMARY);
 
 	pgrnDatabasePathExist = pgrn_file_exist(pgrnDatabasePath);
-	if (pgrnDatabasePathExist)
+	reindexingIsStarted =
+		useReindexingFile &&
+		pgroonga_crash_safer_reindexing_is_started(databaseOid, tableSpaceOid);
+	if (reindexingIsStarted)
+	{
+		GRN_LOG(&ctx,
+				GRN_LOG_WARNING,
+				PGRN_TAG ": previous reindex isn't completed: %u/%u",
+				databaseOid,
+				tableSpaceOid);
+		db = NULL;
+	}
+	else if (pgrnDatabasePathExist)
 	{
 		db = grn_db_open(&ctx, pgrnDatabasePath);
 	}
@@ -461,11 +552,17 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	}
 	if (!db)
 	{
-		GRN_LOG(&ctx,
-				GRN_LOG_WARNING,
-				PGRN_TAG ": failed to %s database: <%s>",
-				pgrnDatabasePathExist ? "open" : "create",
-				pgrnDatabasePath);
+		if (!reindexingIsStarted)
+		{
+			GRN_LOG(&ctx,
+					GRN_LOG_WARNING,
+					PGRN_TAG ": failed to %s database: <%s>",
+					pgrnDatabasePathExist ? "open" : "create",
+					pgrnDatabasePath);
+			if (useReindexingFile)
+				pgroonga_crash_safer_reindexing_start(databaseOid,
+													  tableSpaceOid);
+		}
 		PGrnDatabaseRemoveAllRelatedFiles(databasePath);
 		db = grn_db_create(&ctx, pgrnDatabasePath, NULL);
 		if (!db)
@@ -516,12 +613,25 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 		if (RegisterDynamicBackgroundWorker(&worker, &handle))
 		{
 			WaitForBackgroundWorkerShutdown(handle);
-			GRN_LOG(&ctx,
-					GRN_LOG_NOTICE,
-					PGRN_TAG ": %s: %u/%u",
-					needReindex ? "reindexed" : "reset-position",
-					databaseOid,
-					tableSpaceOid);
+			if (needReindex && useReindexingFile &&
+				pgroonga_crash_safer_reindexing_is_started(databaseOid,
+														   tableSpaceOid))
+			{
+				GRN_LOG(&ctx,
+						GRN_LOG_WARNING,
+						PGRN_TAG ": reindex isn't completed: %u/%u",
+						databaseOid,
+						tableSpaceOid);
+			}
+			else
+			{
+				GRN_LOG(&ctx,
+						GRN_LOG_NOTICE,
+						PGRN_TAG ": %s: %u/%u",
+						needReindex ? "reindexed" : "reset-position",
+						databaseOid,
+						tableSpaceOid);
+			}
 		}
 	}
 

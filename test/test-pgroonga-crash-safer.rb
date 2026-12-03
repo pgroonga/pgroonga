@@ -90,6 +90,54 @@ pgroonga_crash_safer.log_level = debug
       assert_equal(changed_status,
                    run_sql_standby(status_sql, may_wait_crash_safer_preparing: true))
     end
+
+    sub_test_case "max_wal_size" do
+      def additional_configurations
+        super + <<-CONFIG
+pgroonga.max_wal_size = 64kB
+        CONFIG
+      end
+
+      def count_standby
+        sql = <<-SQL
+SET enable_seqscan = no;
+SELECT count(*) FROM memos WHERE content &@~ 'PGroonga';
+        SQL
+        @postgresql_standby.select_value(@test_db_name,
+                                         sql,
+                                         may_wait_crash_safer_preparing: true)
+      end
+
+      # We can't reindex on standby. Standby recovers Groonga's
+      # database by applying PGroonga's WAL. PGroonga's WAL may be
+      # overwritten after that. So we must not recreate the recovered
+      # database again.
+      test "keep database recovered by WAL" do
+        run_sql("CREATE TABLE memos (content text);")
+        run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
+        run_sql("INSERT INTO memos VALUES ('PGroonga is good!');")
+        @postgresql_standby.wait_replay(@postgresql.current_wal_lsn)
+        stop_postgres_standby
+        standby_test_db_dir = File.join(@postgresql_standby.dir,
+                                        "base",
+                                        File.basename(@test_db_dir))
+        File.open(File.join(standby_test_db_dir, "pgrn"), "w") do |pgrn|
+          pgrn.puts("Broken")
+        end
+        start_postgres_standby
+        assert_equal("1", count_standby)
+        # Overwrite PGroonga's WAL while standby applies it.
+        20.times do
+          run_sql("INSERT INTO memos " +
+                  "SELECT 'PGroonga ' || i FROM generate_series(1, 100) AS i;")
+          @postgresql_standby.wait_replay(@postgresql.current_wal_lsn)
+          count_standby
+        end
+        stop_postgres_standby
+        start_postgres_standby
+        assert_equal("2001", count_standby)
+      end
+    end
   end
 
   test "recover from WAL" do
@@ -145,6 +193,34 @@ SELECT * FROM memos WHERE content &@~ 'PGroonga';
 (1 row)
 
     OUTPUT
+  end
+
+  test "recover by REINDEX after interrupted REINDEX" do
+    run_sql("CREATE TABLE memos (title text, content text);")
+    run_sql("CREATE INDEX memos_title ON memos USING pgroonga (title);")
+    run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
+    run_sql("INSERT INTO memos VALUES ('PGroonga', 'PGroonga is good!');")
+    run_sql("SELECT pgroonga_wal_truncate();")
+    stop_postgres
+    # Emulate a crash right after pgroonga_crash_safer removed Groonga's
+    # database to recreate it.
+    FileUtils.touch(File.join(@test_db_dir, "pgroonga-crash-safer-reindexing"))
+    FileUtils.rm(Dir.glob(File.join(@test_db_dir, "pgrn*")))
+    start_postgres
+    sql = <<-SQL
+SET enable_seqscan = no;
+SELECT * FROM memos WHERE content &@~ 'PGroonga';
+    SQL
+    assert_equal([<<-OUTPUT, ""], run_sql(sql, may_wait_crash_safer_preparing: true))
+#{sql}
+  title   |      content      
+----------+-------------------
+ PGroonga | PGroonga is good!
+(1 row)
+
+    OUTPUT
+    assert_false(File.exist?(File.join(@test_db_dir,
+                                       "pgroonga-crash-safer-reindexing")))
   end
 
   test "ensure no .wal after normal shutdown" do
