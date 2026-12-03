@@ -29,6 +29,7 @@ static grn_ctx *ctx = NULL;
 #include <storage/ipc.h>
 #include <storage/latch.h>
 #include <storage/procsignal.h>
+#include <tcop/tcopprot.h>
 #include <utils/guc.h>
 #include <utils/snapmgr.h>
 #include <utils/timestamp.h>
@@ -192,6 +193,15 @@ pgroonga_crash_safer_reset_position_one(Datum databaseInfoDatum)
 	Oid databaseOid;
 	Oid tableSpaceOid;
 
+	/* The default SIGTERM handler for background workers,
+	 * bgworker_die(), reports FATAL in the signal handler. It may
+	 * deadlock when the signal interrupts code that holds a lock. We use
+	 * die() that processes the termination request at
+	 * CHECK_FOR_INTERRUPTS() instead. If we don't unblock signals, a
+	 * fast shutdown waits for the end of this process. */
+	pqsignal(SIGTERM, die);
+	BackgroundWorkerUnblockSignals();
+
 	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
 
 	BackgroundWorkerInitializeConnectionByOid(databaseOid, InvalidOid, 0);
@@ -279,6 +289,12 @@ pgroonga_crash_safer_reindex_one(Datum databaseInfoDatum)
 	uint64 databaseInfo = DatumGetUInt64(databaseInfoDatum);
 	Oid databaseOid;
 	Oid tableSpaceOid;
+
+	/* See pgroonga_crash_safer_reset_position_one() for why we use
+	 * die(). An interrupted reindex is done again on the next start
+	 * because the reindexing file isn't removed. */
+	pqsignal(SIGTERM, die);
+	BackgroundWorkerUnblockSignals();
 
 	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
 
