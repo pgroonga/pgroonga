@@ -472,6 +472,7 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	grn_obj *db;
 	HTAB *statuses;
 	TimestampTz lastFlushTime = GetCurrentTimestamp();
+	const char *waitFinishedReason;
 
 	before_shmem_exit(pgroonga_crash_safer_flush_one_remove_pid_on_exit,
 					  databaseInfoDatum);
@@ -704,14 +705,28 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 	}
 
 	PGroongaCrashSaferGotSIGTERM = false;
-	while (!PGroongaCrashSaferGotSIGTERM && pgrn_file_exist(pgrnDatabasePath))
+	while (true)
 	{
 		int conditions;
-		uint32 n_using_processes =
-			pgrn_crash_safer_statuses_get_n_using_processes(
-				statuses, databaseOid, tableSpaceOid);
-		if (n_using_processes == 0)
+		uint32 n_using_processes;
+
+		if (PGroongaCrashSaferGotSIGTERM)
+		{
+			waitFinishedReason = "SIGTERM";
 			break;
+		}
+		if (!pgrn_file_exist(pgrnDatabasePath))
+		{
+			waitFinishedReason = "no database";
+			break;
+		}
+		n_using_processes = pgrn_crash_safer_statuses_get_n_using_processes(
+			statuses, databaseOid, tableSpaceOid);
+		if (n_using_processes == 0)
+		{
+			waitFinishedReason = "no connections";
+			break;
+		}
 
 		GRN_LOG(&ctx,
 				GRN_LOG_NOTICE,
@@ -735,6 +750,12 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 			ProcessConfigFile(PGC_SIGHUP);
 		}
 	}
+	GRN_LOG(&ctx,
+			GRN_LOG_NOTICE,
+			PGRN_TAG ": finished waiting for connections: %s: %u/%u",
+			waitFinishedReason,
+			databaseOid,
+			tableSpaceOid);
 
 	if (pgrn_file_exist(pgrnDatabasePath))
 	{
