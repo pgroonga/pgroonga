@@ -122,6 +122,8 @@ pgrn_crash_safer_statuses_search(HTAB *statuses,
 	{
 		entry->pid = InvalidPid;
 		entry->preparePID = InvalidPid;
+		entry->flushing = false;
+		pg_atomic_init_u32(&(entry->nUsingProcesses), 0);
 		if (pgrn_crash_safer_statuses_get_version() >= 1)
 			entry->flushStartFailed = false;
 	}

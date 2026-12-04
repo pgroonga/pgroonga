@@ -39,6 +39,32 @@ pgroonga_crash_safer.log_level = debug
     end
   end
 
+  def wait_flush_process(database)
+    oid = select_value("postgres",
+                       "SELECT oid FROM pg_database " +
+                       "WHERE datname = '#{database}';")
+    pattern = /\|(\d+): pgroonga: crash-safer: ready: #{Regexp.escape(oid)}\//
+    100.times do
+      @postgresql.read_pgroonga_log.each_line do |line|
+        return Integer($1, 10) if pattern =~ line
+      end
+      sleep(0.1)
+    end
+    nil
+  end
+
+  def wait_process_finished(pid)
+    100.times do
+      begin
+        Process.kill(0, pid)
+      rescue Errno::ESRCH
+        return true
+      end
+      sleep(0.1)
+    end
+    false
+  end
+
   test "reset positions on primary" do
     run_sql("CREATE TABLE memos (title text, content text);")
     run_sql("CREATE INDEX memos_title ON memos USING pgroonga (title);")
@@ -341,6 +367,27 @@ SELECT pid FROM pg_stat_activity
       Process.kill(:CONT, main_pid)
     end
     assert_equal(["0", "0"], threads.collect(&:value))
+  end
+
+  test "flush database created after dropping database" do
+    psql("postgres", "CREATE DATABASE test_dropped TEMPLATE #{@test_db_name};")
+    select_value("test_dropped",
+                 "SELECT pgroonga_command('status')::jsonb->0->0;",
+                 may_wait_crash_safer_preparing: true)
+    flush_pid = wait_flush_process("test_dropped")
+    assert_not_nil(flush_pid)
+    psql("postgres", "DROP DATABASE test_dropped;")
+    # The flush process removes its status on exit.
+    assert do
+      wait_process_finished(flush_pid)
+    end
+
+    # The new database reuses the removed status.
+    psql("postgres", "CREATE DATABASE test_new TEMPLATE #{@test_db_name};")
+    select_value("test_new",
+                 "SELECT pgroonga_command('status')::jsonb->0->0;",
+                 may_wait_crash_safer_preparing: true)
+    assert_not_nil(wait_flush_process("test_new"))
   end
 
   sub_test_case("max_worker_processes") do
