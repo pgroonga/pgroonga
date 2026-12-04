@@ -114,6 +114,19 @@ typedef JsonbParseState *PGrnJsonState;
 #	define PGRN_SIG_DFL SIG_DFL
 #endif
 
+#include <storage/lwlock.h>
+static inline int
+PGrnLWLockNewTrancheId(const char *name)
+{
+#if PG_VERSION_NUM >= 190000
+	return LWLockNewTrancheId(name);
+#else
+	int trancheId = LWLockNewTrancheId();
+	LWLockRegisterTranche(trancheId, name);
+	return trancheId;
+#endif
+}
+
 static inline HTAB *
 PGrnShmemInitHash(const char *name,
 				  long init_size,
