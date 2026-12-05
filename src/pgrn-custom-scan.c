@@ -536,6 +536,7 @@ PGrnPlanCustomPath(PlannerInfo *root,
 				   List *custom_plans)
 {
 	CustomScan *cscan = makeNode(CustomScan);
+	cscan->flags = best_path->flags;
 	cscan->methods = &PGrnScanMethods;
 	cscan->scan.plan.qual = extract_actual_clauses(clauses, false);
 	cscan->scan.plan.targetlist = tlist;
