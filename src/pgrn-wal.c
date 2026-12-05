@@ -3273,6 +3273,7 @@ pgroonga_wal_status(PG_FUNCTION_ARGS)
 			TupleDescInitEntry(data->desc, 6, "last_block", INT8OID, -1, 0);
 			TupleDescInitEntry(data->desc, 7, "last_offset", INT8OID, -1, 0);
 			TupleDescInitEntry(data->desc, 8, "last_size", INT8OID, -1, 0);
+			TupleDescFinalize(data->desc);
 			BlessTupleDesc(data->desc);
 			context->user_fctx = data;
 		}

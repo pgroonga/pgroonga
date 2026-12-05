@@ -108,6 +108,10 @@ typedef JsonbInState PGrnJsonState;
 typedef JsonbParseState *PGrnJsonState;
 #endif
 
+#if PG_VERSION_NUM < 190000
+#	define TupleDescFinalize(tupdesc) ((void) (tupdesc))
+#endif
+
 #if PG_VERSION_NUM >= 190000
 #	define PGRN_SIG_DFL PG_SIG_DFL
 #else
