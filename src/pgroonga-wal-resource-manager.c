@@ -94,6 +94,52 @@ pgrnwrm_redo_teardown(PGrnWRMRedoData *data)
 	/* grn_obj_close(ctx, data->db); */
 }
 
+#	if GRN_VERSION_OR_LATER(16, 1, 9)
+/* Only the startup process changes Groonga's database during
+ * recovery. So we don't need to lock while flushing. */
+static void
+pgrnwrm_flush(grn_obj *object, grn_obj_flush_target target)
+{
+	grn_obj_flush_options *options = grn_obj_flush_options_open(ctx);
+	if (!options)
+	{
+		PGrnCheckRC(GRN_NO_MEMORY_AVAILABLE,
+					"[flush] failed to create flush options");
+	}
+	grn_obj_flush_options_set_target(ctx, options, target);
+	grn_obj_flush_options_set_lock(ctx, options, false);
+	grn_obj_flush_full(ctx, object, options);
+	grn_obj_flush_options_close(ctx, options);
+}
+
+/* For changing schema. */
+static void
+pgrnwrm_flush_database(void)
+{
+	pgrnwrm_flush(grn_ctx_db(ctx), GRN_OBJ_FLUSH_TARGET_OPENED);
+}
+
+/* For changing records in the table. This also flushes the columns,
+ * the index columns and the lexicons of the table. */
+static void
+pgrnwrm_flush_table(grn_obj *table)
+{
+	pgrnwrm_flush(table, GRN_OBJ_FLUSH_TARGET_RECURSIVE_DEPENDENT);
+}
+#	else
+static void
+pgrnwrm_flush_database(void)
+{
+	grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+}
+
+static void
+pgrnwrm_flush_table(grn_obj *table)
+{
+	pgrnwrm_flush_database();
+}
+#	endif
+
 static void
 pgrnwrm_redo_create_table(XLogReaderState *record)
 {
@@ -177,7 +223,7 @@ pgrnwrm_redo_create_table(XLogReaderState *record)
 								   walRecord.tokenizer,
 								   walRecord.normalizers,
 								   walRecord.tokenFilters);
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -272,7 +318,7 @@ pgrnwrm_redo_create_column(XLogReaderState *record)
 									walRecord.nameSize,
 									walRecord.flags,
 									type);
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -339,7 +385,7 @@ pgrnwrm_redo_set_sources(XLogReaderState *record)
 		}
 
 		PGrnIndexColumnSetSourceIDsRaw(column, &sourceIDs);
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -403,7 +449,7 @@ pgrnwrm_redo_rename_table(XLogReaderState *record)
 		table = PGrnLookupWithSize(walRecord.name, walRecord.nameSize, ERROR);
 		PGrnRenameTableRawWithSize(
 			table, walRecord.newName, walRecord.newNameSize);
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -600,7 +646,7 @@ pgrnwrm_redo_insert(XLogReaderState *record)
 		insertData.tuple = &(walRecord.tuple);
 		pgrnwrm_redo_insert_tuple(&insertData);
 		grn_db_touch(ctx, grn_ctx_db(ctx));
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_table(insertData.table);
 	}
 	PG_FINALLY();
 	{
@@ -673,7 +719,7 @@ pgrnwrm_redo_delete(XLogReaderState *record)
 				  tag,
 				  PGrnInspectKey(table, walRecord.key, walRecord.keySize));
 		grn_db_touch(ctx, grn_ctx_db(ctx));
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_table(table);
 	}
 	PG_FINALLY();
 	{
@@ -721,7 +767,7 @@ pgrnwrm_redo_remove_object(XLogReaderState *record)
 					  tag,
 					  (int) (walRecord.nameSize),
 					  walRecord.name);
-			grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+			pgrnwrm_flush_database();
 		}
 	}
 	PG_FINALLY();
@@ -760,7 +806,7 @@ pgrnwrm_redo_register_plugin(XLogReaderState *record)
 				(int) (walRecord.nameSize),
 				walRecord.name);
 		PGrnRegisterPluginWithSize(walRecord.name, walRecord.nameSize, tag);
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -830,7 +876,7 @@ pgrnwrm_redo_bulk_insert(XLogReaderState *record)
 			pgrnwrm_column_vector_values_clear(ctx, columnVectorValues);
 		}
 		grn_db_touch(ctx, grn_ctx_db(ctx));
-		grn_obj_flush_only_opened(ctx, grn_ctx_db(ctx));
+		pgrnwrm_flush_table(insertData.table);
 	}
 	PG_FINALLY();
 	{
