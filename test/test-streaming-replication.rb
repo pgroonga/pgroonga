@@ -340,7 +340,10 @@ SELECT pgroonga_vacuum();
       run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
       run_sql("INSERT INTO memos VALUES ('PGroonga is good!');")
 
-      sleep(naptime)
+      @postgresql_standby.wait_replay(@postgresql.current_wal_lsn)
+      @postgresql_standby.wait_until(<<-SQL, db: @test_db_name)
+SELECT bool_and(current_size = last_size) FROM pgroonga_wal_status();
+      SQL
 
       sql = <<-SQL
 SELECT jsonb_pretty(
