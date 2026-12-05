@@ -76,6 +76,7 @@ jobs:
         run: |
           cat <<CONF >> $(brew --prefix)/var/postgresql@${{ matrix.postgresql-version }}/postgresql.conf
           enable_partitionwise_join = on
+          log_autovacuum_min_duration = 0
           max_prepared_transactions = 1
           random_page_cost = 0
           CONF
@@ -104,6 +105,11 @@ jobs:
         run: |
           cat ../pgroonga.build/regression.diffs || :
           cat ../pgroonga.build/wal/regression.diffs || :
+      - name: Show postgresql.log
+        if: failure()
+        run: |
+          cat \
+            $(brew --prefix)/var/log/postgresql@${{ matrix.postgresql-version }}.log || :
       - name: Show pgroonga.log
         if: failure()
         run: |
