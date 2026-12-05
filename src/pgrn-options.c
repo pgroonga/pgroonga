@@ -715,7 +715,7 @@ PGrnResolveOptionValuesTokenizer(PGrnOptions *options,
 {
 	const char *rawTokenizer;
 	TupleDesc desc = RelationGetDescr(index);
-	Name name = &(TupleDescAttr(desc, i)->attname);
+	Name name = (i >= 0) ? &(TupleDescAttr(desc, i)->attname) : NULL;
 
 	if (options->tokenizerMappingOffset != 0 && i >= 0)
 	{
