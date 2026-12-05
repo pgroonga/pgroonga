@@ -497,6 +497,7 @@ PGrnResultConverterBuildTupleDesc(PGrnResultConverter *converter)
 	{
 		PGrnResultConverterBuildTupleDesc3(converter);
 	}
+	TupleDescFinalize(converter->desc);
 	converter->desc = BlessTupleDesc(converter->desc);
 }
 
