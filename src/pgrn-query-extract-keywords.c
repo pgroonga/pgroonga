@@ -61,7 +61,7 @@ PGrnQueryExtractKeywords(text *query, text *indexName)
 
 	if (VARSIZE_ANY_EXHDR(indexName) > 0)
 	{
-		Relation index = PGrnPGResolveIndexName(VARDATA_ANY(indexName));
+		Relation index = PGrnPGResolveIndexName(text_to_cstring(indexName));
 		flags |= PGrnOptionsGetExprParseFlags(index);
 		targetTable = PGrnLookupSourcesTable(index, ERROR);
 		RelationClose(index);
