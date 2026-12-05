@@ -530,7 +530,10 @@ module Helpers
 
     def setup_tmp_dir
       memory_fs = "/dev/shm"
-      if File.exist?(memory_fs)
+      tmp_dir = ENV["PGROONGA_TEST_TMP_DIR"]
+      if tmp_dir
+        @tmp_dir = File.join(tmp_dir, "pgroonga")
+      elsif File.exist?(memory_fs)
         @tmp_dir = File.join(memory_fs, "pgroonga")
       else
         @tmp_dir = File.join(__dir__, "tmp")
