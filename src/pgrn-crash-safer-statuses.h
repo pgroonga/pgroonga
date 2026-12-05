@@ -7,11 +7,13 @@
 #include <common/hashfn.h>
 #include <miscadmin.h>
 #include <port/atomics.h>
+#include <storage/lwlock.h>
 #include <storage/shmem.h>
 
 #include <signal.h>
 
-/* The version of pgrn_crash_safer_statuses_entry layout.
+/* The version of statuses layout. It includes
+ * pgrn_crash_safer_statuses_entry layout and the lock for statuses.
  *
  * PostgreSQL isn't restarted on upgrading PGroonga in compatible
  * case. So new pgroonga.so may be used with old pgroonga_crash_safer
@@ -28,7 +30,8 @@
  * History:
  *
  *   * 0: No version information.
- *   * 1: Added version information and flushStartFailed.
+ *   * 1: Added version information, flushStartFailed and the lock for
+ *     statuses.
  */
 #define PGRN_CRASH_SAFER_STATUSES_VERSION 1
 
@@ -74,6 +77,43 @@ static inline int
 pgrn_crash_safer_statuses_get_version(void)
 {
 	return *pgrn_crash_safer_statuses_get_version_address();
+}
+
+/* pgroonga_crash_safer calls this when shared memory is initialized
+ * before pgrn_crash_safer_statuses_register_version(). */
+static inline void
+pgrn_crash_safer_statuses_register_lock(void)
+{
+	bool found;
+	LWLock *lock = ShmemInitStruct(
+		"pgrn-crash-safer-statuses-lock", sizeof(LWLock), &found);
+	if (!found)
+		LWLockInitialize(
+			lock, PGrnLWLockNewTrancheId("pgroonga_crash_safer_statuses"));
+}
+
+/* Statuses are a shared hash table. We must lock it in LW_SHARED mode
+ * to read it and in LW_EXCLUSIVE mode to change it. This returns NULL
+ * and doesn't lock with pgroonga_crash_safer that doesn't have the
+ * lock. */
+static inline LWLock *
+pgrn_crash_safer_statuses_lock(LWLockMode mode)
+{
+	bool found;
+	LWLock *lock;
+	if (pgrn_crash_safer_statuses_get_version() < 1)
+		return NULL;
+	lock = ShmemInitStruct(
+		"pgrn-crash-safer-statuses-lock", sizeof(LWLock), &found);
+	LWLockAcquire(lock, mode);
+	return lock;
+}
+
+static inline void
+pgrn_crash_safer_statuses_unlock(LWLock *lock)
+{
+	if (lock)
+		LWLockRelease(lock);
 }
 
 static inline uint32
@@ -140,8 +180,10 @@ pgrn_crash_safer_statuses_search(HTAB *statuses,
 static inline void
 pgrn_crash_safer_statuses_register_main(HTAB *statuses)
 {
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	pgrn_crash_safer_statuses_search(
 		statuses, InvalidOid, InvalidOid, HASH_ENTER, NULL);
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 /* This returns true when the main process is started or will be
@@ -150,8 +192,10 @@ static inline bool
 pgrn_crash_safer_statuses_has_main(HTAB *statuses)
 {
 	bool found;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	pgrn_crash_safer_statuses_search(
 		statuses, InvalidOid, InvalidOid, HASH_FIND, &found);
+	pgrn_crash_safer_statuses_unlock(lock);
 	return found;
 }
 
@@ -159,9 +203,11 @@ static inline void
 pgrn_crash_safer_statuses_set_main_pid(HTAB *statuses, pid_t pid)
 {
 	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, InvalidOid, InvalidOid, HASH_ENTER, NULL);
 	entry->pid = pid;
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline pid_t
@@ -169,16 +215,14 @@ pgrn_crash_safer_statuses_get_main_pid(HTAB *statuses)
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	pid_t pid = InvalidPid;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, InvalidOid, InvalidOid, HASH_FIND, &found);
 	if (found)
-	{
-		return entry->pid;
-	}
-	else
-	{
-		return InvalidPid;
-	}
+		pid = entry->pid;
+	pgrn_crash_safer_statuses_unlock(lock);
+	return pid;
 }
 
 static inline void
@@ -188,9 +232,11 @@ pgrn_crash_safer_statuses_set_prepare_pid(HTAB *statuses,
 										  pid_t pid)
 {
 	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_ENTER, NULL);
 	entry->preparePID = pid;
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline pid_t
@@ -200,16 +246,14 @@ pgrn_crash_safer_statuses_get_prepare_pid(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	pid_t pid = InvalidPid;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
 	if (found)
-	{
-		return entry->preparePID;
-	}
-	else
-	{
-		return InvalidPid;
-	}
+		pid = entry->preparePID;
+	pgrn_crash_safer_statuses_unlock(lock);
+	return pid;
 }
 
 static inline void
@@ -218,6 +262,7 @@ pgrn_crash_safer_statuses_use(HTAB *statuses,
 							  Oid tableSpaceOid)
 {
 	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_ENTER, NULL);
 	/* Clear the result of the previous try. The main process tries to
@@ -225,6 +270,7 @@ pgrn_crash_safer_statuses_use(HTAB *statuses,
 	if (pgrn_crash_safer_statuses_get_version() >= 1)
 		entry->flushStartFailed = false;
 	pg_atomic_fetch_add_u32(&(entry->nUsingProcesses), 1);
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline bool
@@ -234,11 +280,16 @@ pgrn_crash_safer_statuses_is_flush_start_failed(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	bool failed;
+	LWLock *lock;
 	if (pgrn_crash_safer_statuses_get_version() < 1)
 		return false;
+	lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
-	return found && entry->flushStartFailed;
+	failed = found && entry->flushStartFailed;
+	pgrn_crash_safer_statuses_unlock(lock);
+	return failed;
 }
 
 static inline void
@@ -248,6 +299,7 @@ pgrn_crash_safer_statuses_release(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
 	if (found)
@@ -259,6 +311,7 @@ pgrn_crash_safer_statuses_release(HTAB *statuses,
 			kill(entry->pid, SIGUSR1);
 		}
 	}
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline uint32
@@ -268,11 +321,14 @@ pgrn_crash_safer_statuses_get_n_using_processes(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	uint32 nUsingProcesses = 0;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
-	if (!found)
-		return 0;
-	return pg_atomic_read_u32(&(entry->nUsingProcesses));
+	if (found)
+		nUsingProcesses = pg_atomic_read_u32(&(entry->nUsingProcesses));
+	pgrn_crash_safer_statuses_unlock(lock);
+	return nUsingProcesses;
 }
 
 static inline void
@@ -281,9 +337,11 @@ pgrn_crash_safer_statuses_start(HTAB *statuses,
 								Oid tableSpaceOid)
 {
 	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_ENTER, NULL);
 	entry->flushing = true;
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline void
@@ -291,8 +349,10 @@ pgrn_crash_safer_statuses_stop(HTAB *statuses,
 							   Oid databaseOid,
 							   Oid tableSpaceOid)
 {
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
 	pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_REMOVE, NULL);
+	pgrn_crash_safer_statuses_unlock(lock);
 }
 
 static inline bool
@@ -302,9 +362,13 @@ pgrn_crash_safer_statuses_is_flushing(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	bool flushing;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
-	return found && entry->flushing;
+	flushing = found && entry->flushing;
+	pgrn_crash_safer_statuses_unlock(lock);
+	return flushing;
 }
 
 static inline bool
@@ -314,7 +378,59 @@ pgrn_crash_safer_statuses_is_preparing(HTAB *statuses,
 {
 	bool found;
 	pgrn_crash_safer_statuses_entry *entry;
+	bool preparing;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
 	entry = pgrn_crash_safer_statuses_search(
 		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
-	return found && entry->preparePID != InvalidPid;
+	preparing = found && entry->preparePID != InvalidPid;
+	pgrn_crash_safer_statuses_unlock(lock);
+	return preparing;
+}
+
+/* This adds a status for the database if it doesn't exist. */
+static inline void
+pgrn_crash_safer_statuses_add(HTAB *statuses,
+							  Oid databaseOid,
+							  Oid tableSpaceOid)
+{
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
+	pgrn_crash_safer_statuses_search(
+		statuses, databaseOid, tableSpaceOid, HASH_ENTER, NULL);
+	pgrn_crash_safer_statuses_unlock(lock);
+}
+
+/* This doesn't add a status. The status may be removed by the flush
+ * process. */
+static inline void
+pgrn_crash_safer_statuses_set_pid(HTAB *statuses,
+								  Oid databaseOid,
+								  Oid tableSpaceOid,
+								  pid_t pid)
+{
+	bool found;
+	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
+	entry = pgrn_crash_safer_statuses_search(
+		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
+	if (found)
+		entry->pid = pid;
+	pgrn_crash_safer_statuses_unlock(lock);
+}
+
+static inline void
+pgrn_crash_safer_statuses_set_flush_start_failed(HTAB *statuses,
+												 Oid databaseOid,
+												 Oid tableSpaceOid)
+{
+	bool found;
+	pgrn_crash_safer_statuses_entry *entry;
+	LWLock *lock;
+	if (pgrn_crash_safer_statuses_get_version() < 1)
+		return;
+	lock = pgrn_crash_safer_statuses_lock(LW_EXCLUSIVE);
+	entry = pgrn_crash_safer_statuses_search(
+		statuses, databaseOid, tableSpaceOid, HASH_FIND, &found);
+	if (found)
+		entry->flushStartFailed = true;
+	pgrn_crash_safer_statuses_unlock(lock);
 }

@@ -444,14 +444,9 @@ pgroonga_crash_safer_flush_one_remove_pid_on_exit(int code,
 	uint64 databaseInfo = DatumGetUInt64(databaseInfoDatum);
 	Oid databaseOid;
 	Oid tableSpaceOid;
-	bool found;
-	pgrn_crash_safer_statuses_entry *entry;
 	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
-	entry = pgrn_crash_safer_statuses_search(
-		NULL, databaseOid, tableSpaceOid, HASH_FIND, &found);
-	if (!found)
-		return;
-	entry->pid = InvalidPid;
+	pgrn_crash_safer_statuses_set_pid(
+		NULL, databaseOid, tableSpaceOid, InvalidPid);
 }
 
 static void
@@ -819,14 +814,15 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 }
 
 static void
-pgroonga_crash_safer_main_flush_one(pgrn_crash_safer_statuses_entry *entry)
+pgroonga_crash_safer_main_flush_one(HTAB *statuses, uint64 databaseInfo)
 {
 	BackgroundWorker worker = {0};
 	BackgroundWorkerHandle *handle;
 	Oid databaseOid;
 	Oid tableSpaceOid;
+	pid_t pid;
 
-	PGRN_DATABASE_INFO_UNPACK(entry->key, databaseOid, tableSpaceOid);
+	PGRN_DATABASE_INFO_UNPACK(databaseInfo, databaseOid, tableSpaceOid);
 	P(": flush: start: %u/%u", databaseOid, tableSpaceOid);
 	snprintf(worker.bgw_name,
 			 BGW_MAXLEN,
@@ -843,11 +839,12 @@ pgroonga_crash_safer_main_flush_one(pgrn_crash_safer_statuses_entry *entry)
 			 PGroongaCrashSaferLibraryName);
 	snprintf(
 		worker.bgw_function_name, BGW_MAXLEN, "pgroonga_crash_safer_flush_one");
-	worker.bgw_main_arg = DatumGetUInt64(entry->key);
+	worker.bgw_main_arg = UInt64GetDatum(databaseInfo);
 	worker.bgw_notify_pid = MyProcPid;
 	if (!RegisterDynamicBackgroundWorker(&worker, &handle))
 	{
-		entry->flushStartFailed = true;
+		pgrn_crash_safer_statuses_set_flush_start_failed(
+			statuses, databaseOid, tableSpaceOid);
 		ereport(WARNING,
 				(errcode(ERRCODE_CONFIGURATION_LIMIT_EXCEEDED),
 				 errmsg(PGRN_TAG ": failed to start a flush process: %u/%u",
@@ -856,7 +853,9 @@ pgroonga_crash_safer_main_flush_one(pgrn_crash_safer_statuses_entry *entry)
 				 errhint("You may need to increase max_worker_processes.")));
 		return;
 	}
-	WaitForBackgroundWorkerStartup(handle, &(entry->pid));
+	if (WaitForBackgroundWorkerStartup(handle, &pid) == BGWH_STARTED)
+		pgrn_crash_safer_statuses_set_pid(
+			statuses, databaseOid, tableSpaceOid, pid);
 }
 
 static void
@@ -886,7 +885,6 @@ pgroonga_crash_safer_main_flush_all(void)
 		Oid tableSpaceOid;
 		char *databasePath;
 		char pgrnDatabasePath[MAXPGPATH];
-		pgrn_crash_safer_statuses_entry *entry;
 
 		databaseOid = form->oid;
 		tableSpaceOid = form->dattablespace;
@@ -897,9 +895,9 @@ pgroonga_crash_safer_main_flush_all(void)
 		if (!pgrn_file_exist(pgrnDatabasePath))
 			continue;
 
-		entry = pgrn_crash_safer_statuses_search(
-			statuses, databaseOid, tableSpaceOid, HASH_ENTER, NULL);
-		pgroonga_crash_safer_main_flush_one(entry);
+		pgrn_crash_safer_statuses_add(statuses, databaseOid, tableSpaceOid);
+		pgroonga_crash_safer_main_flush_one(
+			statuses, PGRN_DATABASE_INFO_PACK(databaseOid, tableSpaceOid));
 	}
 	table_endscan(scan);
 	table_close(pg_database, lock);
@@ -976,9 +974,17 @@ pgroonga_crash_safer_main(Datum arg)
 		{
 			HASH_SEQ_STATUS status;
 			pgrn_crash_safer_statuses_entry *entry;
+			LWLock *lock;
+			uint64 *databaseInfos;
+			long nDatabaseInfos = 0;
+			long i;
 			PGroongaCrashSaferGotSIGUSR1 = false;
 			if (pgroonga_crash_safer_main_is_recovering())
 				continue;
+			/* pgroonga_crash_safer_main_flush_one() locks statuses. */
+			lock = pgrn_crash_safer_statuses_lock(LW_SHARED);
+			databaseInfos =
+				palloc(sizeof(uint64) * hash_get_num_entries(statuses));
 			hash_seq_init(&status, statuses);
 			while ((entry = hash_seq_search(&status)))
 			{
@@ -986,8 +992,14 @@ pgroonga_crash_safer_main(Datum arg)
 					continue;
 				if (pg_atomic_read_u32(&(entry->nUsingProcesses)) == 0)
 					continue;
-				pgroonga_crash_safer_main_flush_one(entry);
+				databaseInfos[nDatabaseInfos++] = entry->key;
 			}
+			pgrn_crash_safer_statuses_unlock(lock);
+			for (i = 0; i < nDatabaseInfos; i++)
+			{
+				pgroonga_crash_safer_main_flush_one(statuses, databaseInfos[i]);
+			}
+			pfree(databaseInfos);
 		}
 	}
 
@@ -1000,6 +1012,7 @@ pgroonga_crash_safer_shmem_startup(void)
 	if (PGroongaCrashSaferPreviousShmemStartupHook)
 		PGroongaCrashSaferPreviousShmemStartupHook();
 
+	pgrn_crash_safer_statuses_register_lock();
 	pgrn_crash_safer_statuses_register_version();
 	pgrn_crash_safer_statuses_register_main(pgrn_crash_safer_statuses_get());
 }
