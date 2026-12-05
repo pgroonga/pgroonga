@@ -365,10 +365,10 @@ module Helpers
       wait_until("SELECT NOT pg_is_in_recovery();", timeout: timeout)
     end
 
-    def wait_until(sql, timeout: 60)
+    def wait_until(sql, db: "postgres", timeout: 60)
       limit = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
       loop do
-        return if select_value("postgres", sql) == "t"
+        return if select_value(db, sql) == "t"
         if Process.clock_gettime(Process::CLOCK_MONOTONIC) > limit
           raise "timeout: #{timeout}s: #{sql}"
         end
