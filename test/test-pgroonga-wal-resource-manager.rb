@@ -55,6 +55,31 @@ synchronous_standby_names = ''
     assert_equal([], Dir.glob(File.join(@test_db_dir, "pgrn*.wal")))
   end
 
+  # Groonga's WAL is removed when the changed object is flushed. So
+  # remaining Groonga's WAL means that some changed objects aren't
+  # flushed on standby.
+  test "flush on standby" do
+    run_sql("CREATE TABLE memos (content text, record jsonb);")
+    run_sql("INSERT INTO memos VALUES " +
+            "('PGroonga is good!', '{\"name\": \"PGroonga\"}');")
+    # Bulk insert
+    run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
+    run_sql("CREATE INDEX memos_record ON memos USING pgroonga (record);")
+    # Insert
+    run_sql("INSERT INTO memos VALUES " +
+            "('Groonga is good!', '{\"name\": \"Groonga\"}');")
+    # Delete
+    run_sql("DELETE FROM memos WHERE content &@ 'PGroonga';")
+    run_sql("VACUUM memos;")
+    # VACUUM doesn't wait for applying its WAL on standby.
+    @postgresql_standby.wait_replay(@postgresql.current_wal_lsn)
+    standby_test_db_dir = File.join(@postgresql_standby.dir,
+                                    "base",
+                                    File.basename(@test_db_dir))
+    assert_equal([],
+                 Dir.glob(File.join(standby_test_db_dir, "pgrn*.wal")))
+  end
+
   # rm_cleanup isn't called when standby is stopped. We must finalize
   # Groonga on exit.
   test "finalize on stop" do
