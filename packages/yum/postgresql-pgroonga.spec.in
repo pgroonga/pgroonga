@@ -78,6 +78,9 @@ EOF
 %{pg_libdir}/*.so
 
 %changelog
+* Thu Dec 10 2026 Horimoto Yasuhiro <horimoto@clear-code.com> - 4.1.1-1
+- New upstream release.
+
 * Fri Oct 09 2026 Abe Tomoaki <abe@clear-code.com> - 4.1.0-1
 - New upstream release.
 

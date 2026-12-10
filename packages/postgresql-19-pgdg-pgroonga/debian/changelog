@@ -1,0 +1,5 @@
+postgresql-19-pgdg-pgroonga (4.1.1-1) unstable; urgency=low
+
+  * New upstream release.
+
+ -- Horimoto Yasuhiro <horimoto@clear-code.com>  Thu, 10 Dec 2026 00:00:00 -0000
