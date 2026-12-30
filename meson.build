@@ -132,7 +132,9 @@ endif
 
 xxhash = dependency('libxxhash',
   required: get_option('xxhash'),
-  fallback: ['xxhash', 'xxhash_dep'])
+  fallback: ['xxhash', 'xxhash_dep'],
+  # xxhsum is GPL-2.0-or-later. We don't need it.
+  default_options: ['cli=false'])
 if xxhash.found()
   pgrn_dependencies += xxhash
 endif
@@ -613,6 +615,24 @@ documents = files(
   'README.md',
 )
 install_data(documents, install_dir: document_install_dir)
+
+if xxhash.found() and xxhash.type_name() == 'internal'
+  # We can't use install_data() for files in subprojects/ because
+  # Meson rejects it as a sandbox violation.
+  python = import('python').find_installation()
+  custom_target('xxhash-license',
+    output: 'LICENSE',
+    command: [
+      python,
+      '-c',
+      'import shutil, sys; shutil.copyfile(sys.argv[1], sys.argv[2])',
+      meson.project_source_root() / 'subprojects' /
+        'xxHash-@0@'.format(xxhash.version()) / 'LICENSE',
+      '@OUTPUT@',
+    ],
+    install: true,
+    install_dir: document_install_dir / 'xxhash')
+endif
 
 if get_option('test')
   ruby = find_program('ruby')
