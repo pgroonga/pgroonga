@@ -109,13 +109,7 @@ PGrnLogTypeAssign(int new_value, void *extra)
 		grn_logger_set(ctx, &PGrnPostgreSQLLogger);
 		break;
 	default:
-		/*
-		 * grn_logger_set() is not run to set the default value.
-		 * (= Do not run grn_logger_set() before PGrnGroongaInitialized.)
-		 * Because it crashes on Windows under Groonga 14.0.8.
-		 */
-		if (PGrnGroongaVersionOrLater(14, 0, 8) || PGrnGroongaInitialized)
-			grn_logger_set(ctx, NULL);
+		grn_logger_set(ctx, NULL);
 		break;
 	}
 }
@@ -152,37 +146,13 @@ PGrnLogPathAssign(const char *new_value, void *extra)
 static void
 PGrnLogLevelAssign(int new_value, void *extra)
 {
-	/*
-	 * If `pgroonga.log_type` is not specified, Groonga's default logger is
-	 * used. grn_default_logger_set_max_level() is required for it.
-	 *
-	 * If `pgroonga.log_type` is specified, set the logger with
-	 * grn_logger_set(). In that case, use grn_logger_set_max_level() to change
-	 * the setting.
-	 *
-	 * See also the comments on PGrnLogTypeAssign().
-	 */
-	if (!PGrnGroongaVersionOrLater(14, 0, 8))
-		grn_default_logger_set_max_level(new_value);
 	grn_logger_set_max_level(ctx, new_value);
 }
 
 static void
 PGrnLogRotateThresholdSizeAssign(int new_value, void *extra)
 {
-#if GRN_VERSION_OR_LATER(14, 0, 7)
 	grn_default_logger_set_rotate_threshold_size(new_value);
-#else
-	if (new_value != grn_default_logger_get_rotate_threshold_size())
-	{
-		ereport(
-			ERROR,
-			(errcode(ERRCODE_UNDEFINED_PARAMETER),
-			 errmsg("pgroonga: "
-					"'pgroonga.log_rotate_threshold_size' "
-					"parameter is available with Groonga 14.0.7 or higher.")));
-	}
-#endif
 }
 
 static void
@@ -217,19 +187,7 @@ PGrnQueryLogPathAssign(const char *new_value, void *extra)
 static void
 PGrnQueryLogRotateThresholdSizeAssign(int new_value, void *extra)
 {
-#if GRN_VERSION_OR_LATER(14, 0, 7)
 	grn_default_query_logger_set_rotate_threshold_size(new_value);
-#else
-	if (new_value != grn_default_query_logger_get_rotate_threshold_size())
-	{
-		ereport(
-			ERROR,
-			(errcode(ERRCODE_UNDEFINED_PARAMETER),
-			 errmsg("pgroonga: "
-					"'pgroonga.query_log_rotate_threshold_size' "
-					"parameter is available with Groonga 14.0.7 or higher.")));
-	}
-#endif
 }
 
 static void

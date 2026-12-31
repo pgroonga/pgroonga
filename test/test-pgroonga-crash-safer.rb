@@ -449,18 +449,6 @@ log_autovacuum_min_duration = 0
     setup :setup_reference_test_db
     teardown :teardown_reference_test_db
 
-    setup def check_groonga_version
-      base, tag = groonga("status")[1]["version"].split("-", 2)
-      base = Gem::Version.new(base)
-      if base >= Gem::Version.new("12.0.2")
-        return
-      end
-      if base == Gem::Version.new("12.0.1") and tag
-        return
-      end
-      omit("Groonga 12.0.2 or later is required")
-    end
-
     data(:scenario, [
            "text-array-add",
            "text-array-update",
