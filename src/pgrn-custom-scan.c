@@ -518,9 +518,7 @@ PGrnSetRelPathlistHook(PlannerInfo *root,
 
 	cpath->custom_private = privateData;
 
-#if (PG_VERSION_NUM >= 150000)
 	cpath->flags |= CUSTOMPATH_SUPPORT_PROJECTION;
-#endif
 
 	cpath->methods = &PGrnPathMethods;
 

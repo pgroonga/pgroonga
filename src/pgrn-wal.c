@@ -4,10 +4,8 @@
 #include "pgrn-groonga.h"
 #include "pgrn-index-status.h"
 #include "pgrn-pg.h"
+#include "pgrn-wal-custom.h"
 #include "pgrn-wal.h"
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
-#	include "pgrn-wal-custom.h"
-#endif
 #include "pgrn-writable.h"
 
 #include <access/tableam.h>
@@ -117,9 +115,7 @@ PGDLLEXPORT PG_FUNCTION_INFO_V1(pgroonga_wal_set_applied_position_index_last);
 PGDLLEXPORT PG_FUNCTION_INFO_V1(pgroonga_wal_set_applied_position_all);
 PGDLLEXPORT PG_FUNCTION_INFO_V1(pgroonga_wal_set_applied_position_all_last);
 
-#if defined(PGRN_SUPPORT_WAL) || defined(PGRN_SUPPORT_WAL_RESOURCE_MANAGER)
 static struct PGrnBuffers *buffers = &PGrnBuffers;
-#endif
 
 #ifdef PGRN_SUPPORT_WAL
 typedef enum
@@ -519,7 +515,6 @@ PGrnWALUnlock(Relation index)
 PGrnWALData *
 PGrnWALStart(Relation index)
 {
-#if defined(PGRN_SUPPORT_WAL) || defined(PGRN_SUPPORT_WAL_RESOURCE_MANAGER)
 	PGrnWALData *data;
 
 	if (!PGrnWALAnyEnabled())
@@ -527,16 +522,16 @@ PGrnWALStart(Relation index)
 	if (!RelationIsValid(index))
 		return NULL;
 
-#	ifdef PGRN_SUPPORT_WAL
+#ifdef PGRN_SUPPORT_WAL
 	if (PGrnWALEnabled)
 		PGrnWALLock(index);
-#	endif
+#endif
 
 	data = palloc(sizeof(PGrnWALData));
 	data->table = NULL;
 	data->bulkInserting = false;
 
-#	ifdef PGRN_SUPPORT_WAL
+#ifdef PGRN_SUPPORT_WAL
 	if (PGrnWALEnabled)
 	{
 		data->index = index;
@@ -548,22 +543,18 @@ PGrnWALStart(Relation index)
 		PGrnWALDataInitCurrent(data);
 		PGrnWALDataInitMessagePack(data);
 	}
-#	endif
+#endif
 
 	return data;
-#else
-	return NULL;
-#endif
 }
 
 void
 PGrnWALFinish(PGrnWALData *data)
 {
-#if defined(PGRN_SUPPORT_WAL) || defined(PGRN_SUPPORT_WAL_RESOURCE_MANAGER)
 	if (!data)
 		return;
 
-#	ifdef PGRN_SUPPORT_WAL
+#ifdef PGRN_SUPPORT_WAL
 	if (PGrnWALEnabled)
 	{
 		PGrnWALDataFinish(data);
@@ -572,20 +563,18 @@ PGrnWALFinish(PGrnWALData *data)
 
 		PGrnWALUnlock(data->index);
 	}
-#	endif
+#endif
 
 	pfree(data);
-#endif
 }
 
 void
 PGrnWALAbort(PGrnWALData *data)
 {
-#if defined(PGRN_SUPPORT_WAL) || defined(PGRN_SUPPORT_WAL_RESOURCE_MANAGER)
 	if (!data)
 		return;
 
-#	ifdef PGRN_SUPPORT_WAL
+#ifdef PGRN_SUPPORT_WAL
 	if (PGrnWALEnabled)
 	{
 		GenericXLogAbort(data->state);
@@ -597,13 +586,11 @@ PGrnWALAbort(PGrnWALData *data)
 			PGrnWALUnlock(data->index);
 		}
 	}
-#	endif
+#endif
 
 	pfree(data);
-#endif
 }
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALBulkInsertStartCustom(PGrnWALData *data, grn_obj *table)
 {
@@ -622,7 +609,6 @@ PGrnWALBulkInsertStartCustom(PGrnWALData *data, grn_obj *table)
 		PGrnWALRecordBulkInsertWriteStart(buffer, &record, table);
 	}
 }
-#endif
 
 void
 PGrnWALBulkInsertStart(PGrnWALData *data, grn_obj *table)
@@ -634,12 +620,9 @@ PGrnWALBulkInsertStart(PGrnWALData *data, grn_obj *table)
 
 	data->table = table;
 	data->bulkInserting = true;
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALBulkInsertStartCustom(data, table);
-#endif
 }
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALBulkInsertFinishCustom(PGrnWALData *data)
 {
@@ -651,7 +634,6 @@ PGrnWALBulkInsertFinishCustom(PGrnWALData *data)
 		PGrnWALRecordBulkInsertWriteFinish(buffer);
 	}
 }
-#endif
 
 void
 PGrnWALBulkInsertFinish(PGrnWALData *data)
@@ -659,9 +641,7 @@ PGrnWALBulkInsertFinish(PGrnWALData *data)
 	if (!data)
 		return;
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALBulkInsertFinishCustom(data);
-#endif
 	data->bulkInserting = false;
 }
 
@@ -695,7 +675,6 @@ PGrnWALInsertStartGeneric(PGrnWALData *data, grn_obj *table, size_t nColumns)
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertStartCustom(PGrnWALData *data, grn_obj *table, size_t nColumns)
 {
@@ -728,7 +707,6 @@ PGrnWALInsertStartCustom(PGrnWALData *data, grn_obj *table, size_t nColumns)
 		}
 	}
 }
-#endif
 
 void
 PGrnWALInsertStart(PGrnWALData *data, grn_obj *table, size_t nColumns)
@@ -742,9 +720,7 @@ PGrnWALInsertStart(PGrnWALData *data, grn_obj *table, size_t nColumns)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertStartGeneric(data, table, nColumns);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertStartCustom(data, table, nColumns);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -754,7 +730,6 @@ PGrnWALInsertFinishGeneric(PGrnWALData *data)
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertFinishCustom(PGrnWALData *data)
 {
@@ -769,7 +744,6 @@ PGrnWALInsertFinishCustom(PGrnWALData *data)
 			PGrnWALRecordInsertWriteFinish(buffer);
 	}
 }
-#endif
 
 void
 PGrnWALInsertFinish(PGrnWALData *data)
@@ -780,9 +754,7 @@ PGrnWALInsertFinish(PGrnWALData *data)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertFinishGeneric(data);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertFinishCustom(data);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -803,7 +775,6 @@ PGrnWALInsertColumnStartGeneric(PGrnWALData *data,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertColumnStartCustom(PGrnWALData *data,
 							   const char *name,
@@ -820,7 +791,6 @@ PGrnWALInsertColumnStartCustom(PGrnWALData *data,
 			PGrnWALRecordInsertWriteColumnStart(buffer, name, nameSize);
 	}
 }
-#endif
 
 void
 PGrnWALInsertColumnStart(PGrnWALData *data, const char *name, size_t nameSize)
@@ -833,9 +803,7 @@ PGrnWALInsertColumnStart(PGrnWALData *data, const char *name, size_t nameSize)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertColumnStartGeneric(data, name, nameSize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertColumnStartCustom(data, name, nameSize);
-#endif
 }
 
 void
@@ -860,7 +828,6 @@ PGrnWALInsertColumnValueKeyGeneric(PGrnWALData *data,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertColumnValueKeyCustom(PGrnWALData *data,
 								  const char *key,
@@ -877,7 +844,6 @@ PGrnWALInsertColumnValueKeyCustom(PGrnWALData *data,
 			PGrnWALRecordInsertWriteColumnValueKey(buffer, key, keySize);
 	}
 }
-#endif
 
 static void
 PGrnWALInsertColumnValueKey(PGrnWALData *data, const char *key, size_t keySize)
@@ -890,9 +856,7 @@ PGrnWALInsertColumnValueKey(PGrnWALData *data, const char *key, size_t keySize)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertColumnValueKeyGeneric(data, key, keySize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertColumnValueKeyCustom(data, key, keySize);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -999,7 +963,6 @@ PGrnWALInsertColumnValueBulkGeneric(PGrnWALData *data,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertColumnValueBulkCustom(PGrnWALData *data,
 								   const char *name,
@@ -1023,7 +986,6 @@ PGrnWALInsertColumnValueBulkCustom(PGrnWALData *data,
 		}
 	}
 }
-#endif
 
 static void
 PGrnWALInsertColumnValueBulk(PGrnWALData *data,
@@ -1034,9 +996,7 @@ PGrnWALInsertColumnValueBulk(PGrnWALData *data,
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertColumnValueBulkGeneric(data, name, nameSize, value);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertColumnValueBulkCustom(data, name, nameSize, value);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1070,7 +1030,6 @@ PGrnWALInsertColumnValueVectorGeneric(PGrnWALData *data,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertColumnValueVectorCustom(PGrnWALData *data,
 									 const char *name,
@@ -1094,7 +1053,6 @@ PGrnWALInsertColumnValueVectorCustom(PGrnWALData *data,
 		}
 	}
 }
-#endif
 
 static void
 PGrnWALInsertColumnValueVector(PGrnWALData *data,
@@ -1105,9 +1063,7 @@ PGrnWALInsertColumnValueVector(PGrnWALData *data,
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertColumnValueVectorGeneric(data, name, nameSize, value);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertColumnValueVectorCustom(data, name, nameSize, value);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1142,7 +1098,6 @@ PGrnWALInsertColumnUValueVectorGeneric(PGrnWALData *data,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALInsertColumnUValueVectorCustom(PGrnWALData *data,
 									  const char *name,
@@ -1166,7 +1121,6 @@ PGrnWALInsertColumnUValueVectorCustom(PGrnWALData *data,
 		}
 	}
 }
-#endif
 
 static void
 PGrnWALInsertColumnUValueVector(PGrnWALData *data,
@@ -1177,9 +1131,7 @@ PGrnWALInsertColumnUValueVector(PGrnWALData *data,
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALInsertColumnUValueVectorGeneric(data, name, nameSize, value);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALInsertColumnUValueVectorCustom(data, name, nameSize, value);
-#endif
 }
 
 void
@@ -1283,7 +1235,6 @@ PGrnWALCreateTableGeneral(Relation index,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALCreateTableCustom(Relation index,
 						 const char *name,
@@ -1320,7 +1271,6 @@ PGrnWALCreateTableCustom(Relation index,
 								 tokenFilters);
 	PGrnWALRecordCreateTableWrite(&record);
 }
-#endif
 
 void
 PGrnWALCreateTable(Relation index,
@@ -1348,7 +1298,6 @@ PGrnWALCreateTable(Relation index,
 							  normalizers,
 							  tokenFilters);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALCreateTableCustom(index,
 							 name,
 							 nameSize,
@@ -1357,7 +1306,6 @@ PGrnWALCreateTable(Relation index,
 							 tokenizer,
 							 normalizers,
 							 tokenFilters);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1403,7 +1351,6 @@ PGrnWALCreateColumnGeneral(Relation index,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALCreateColumnCustom(Relation index,
 						  grn_obj *table,
@@ -1433,7 +1380,6 @@ PGrnWALCreateColumnCustom(Relation index,
 								  type);
 	PGrnWALRecordCreateColumnWrite(&record);
 }
-#endif
 
 void
 PGrnWALCreateColumn(Relation index,
@@ -1453,9 +1399,7 @@ PGrnWALCreateColumn(Relation index,
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALCreateColumnGeneral(index, table, name, nameSize, flags, type);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALCreateColumnCustom(index, table, name, nameSize, flags, type);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1500,7 +1444,6 @@ PGrnWALSetSourceIDsGeneral(Relation index, grn_obj *column, grn_obj *sourceIDs)
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALSetSourceIDsCustom(Relation index, grn_obj *column, grn_obj *sourceIDs)
 {
@@ -1520,7 +1463,6 @@ PGrnWALSetSourceIDsCustom(Relation index, grn_obj *column, grn_obj *sourceIDs)
 	PGrnWALRecordSetSourcesWrite(
 		&record, &(buffers->sourceNames), &(buffers->sourceNameSizes));
 }
-#endif
 
 void
 PGrnWALSetSourceIDs(Relation index, grn_obj *column, grn_obj *sourceIDs)
@@ -1531,9 +1473,7 @@ PGrnWALSetSourceIDs(Relation index, grn_obj *column, grn_obj *sourceIDs)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALSetSourceIDsGeneral(index, column, sourceIDs);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALSetSourceIDsCustom(index, column, sourceIDs);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1573,7 +1513,6 @@ PGrnWALRenameTableGeneral(Relation index,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALRenameTableCustom(Relation index,
 						 const char *name,
@@ -1596,7 +1535,6 @@ PGrnWALRenameTableCustom(Relation index,
 								 newNameSize);
 	PGrnWALRecordRenameTableWrite(&record);
 }
-#endif
 
 void
 PGrnWALRenameTable(Relation index,
@@ -1611,9 +1549,7 @@ PGrnWALRenameTable(Relation index,
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALRenameTableGeneral(index, name, nameSize, newName, newNameSize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALRenameTableCustom(index, name, nameSize, newName, newNameSize);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1651,7 +1587,6 @@ PGrnWALDeleteGeneric(Relation index,
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALDeleteCustom(Relation index,
 					grn_obj *table,
@@ -1676,7 +1611,6 @@ PGrnWALDeleteCustom(Relation index,
 							keySize);
 	PGrnWALRecordDeleteWrite(&record);
 }
-#endif
 
 void
 PGrnWALDelete(Relation index, grn_obj *table, const char *key, size_t keySize)
@@ -1687,9 +1621,7 @@ PGrnWALDelete(Relation index, grn_obj *table, const char *key, size_t keySize)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALDeleteGeneric(index, table, key, keySize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALDeleteCustom(index, table, key, keySize);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1721,7 +1653,6 @@ PGrnWALRemoveObjectGeneric(Relation index, const char *name, size_t nameSize)
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALRemoveObjectCustom(Relation index, const char *name, size_t nameSize)
 {
@@ -1738,7 +1669,6 @@ PGrnWALRemoveObjectCustom(Relation index, const char *name, size_t nameSize)
 								  nameSize);
 	PGrnWALRecordRemoveObjectWrite(&record);
 }
-#endif
 
 void
 PGrnWALRemoveObject(Relation index, const char *name, size_t nameSize)
@@ -1749,9 +1679,7 @@ PGrnWALRemoveObject(Relation index, const char *name, size_t nameSize)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALRemoveObjectGeneric(index, name, nameSize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALRemoveObjectCustom(index, name, nameSize);
-#endif
 }
 
 #ifdef PGRN_SUPPORT_WAL
@@ -1783,7 +1711,6 @@ PGrnWALRegisterPluginGeneric(Relation index, const char *name, size_t nameSize)
 }
 #endif
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static void
 PGrnWALRegisterPluginCustom(Relation index, const char *name, size_t nameSize)
 {
@@ -1800,7 +1727,6 @@ PGrnWALRegisterPluginCustom(Relation index, const char *name, size_t nameSize)
 									nameSize);
 	PGrnWALRecordRegisterPluginWrite(&record);
 }
-#endif
 
 void
 PGrnWALRegisterPlugin(Relation index, const char *name, size_t nameSize)
@@ -1811,9 +1737,7 @@ PGrnWALRegisterPlugin(Relation index, const char *name, size_t nameSize)
 #ifdef PGRN_SUPPORT_WAL
 	PGrnWALRegisterPluginGeneric(index, name, nameSize);
 #endif
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	PGrnWALRegisterPluginCustom(index, name, nameSize);
-#endif
 }
 
 void
@@ -3107,7 +3031,7 @@ pgroonga_wal_apply_index(PG_FUNCTION_ARGS)
 						tag,
 						DatumGetCString(indexNameDatum));
 		}
-		if (!PGRN_RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
+		if (!RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
 		{
 			nAppliedOperations = PGrnWALApply(index);
 		}
@@ -3167,7 +3091,7 @@ pgroonga_wal_apply_all(PG_FUNCTION_ARGS)
 			RelationClose(index);
 			continue;
 		}
-		if (PGRN_RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
+		if (RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
 		{
 			RelationClose(index);
 			continue;
@@ -3304,7 +3228,7 @@ pgroonga_wal_status(PG_FUNCTION_ARGS)
 			RelationClose(index);
 			continue;
 		}
-		if (PGRN_RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
+		if (RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
 		{
 			RelationClose(index);
 			continue;

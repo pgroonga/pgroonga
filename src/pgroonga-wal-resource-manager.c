@@ -12,9 +12,7 @@ static grn_obj PGrnInspectBuffer;
 #include "pgrn-groonga.h"
 #include "pgrn-log-level.h"
 #include "pgrn-value.h"
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
-#	include "pgrn-wal-custom.h"
-#endif
+#include "pgrn-wal-custom.h"
 
 #include <storage/ipc.h>
 #include <utils/guc.h>
@@ -31,7 +29,6 @@ static Oid PGrnWRMCurrentDatabaseTableSpaceID = InvalidOid;
 
 extern PGDLLEXPORT void _PG_init(void);
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 static uint32_t
 pgrnwrm_get_thread_limit(void *data)
 {
@@ -94,7 +91,7 @@ pgrnwrm_redo_teardown(PGrnWRMRedoData *data)
 	/* grn_obj_close(ctx, data->db); */
 }
 
-#	if GRN_VERSION_OR_LATER(16, 1, 9)
+#if GRN_VERSION_OR_LATER(16, 1, 9)
 /* Only the startup process changes Groonga's database during
  * recovery. So we don't need to lock while flushing. */
 static void
@@ -126,7 +123,7 @@ pgrnwrm_flush_table(grn_obj *table)
 {
 	pgrnwrm_flush(table, GRN_OBJ_FLUSH_TARGET_RECURSIVE_DEPENDENT);
 }
-#	else
+#else
 static void
 pgrnwrm_flush_database(void)
 {
@@ -138,7 +135,7 @@ pgrnwrm_flush_table(grn_obj *table)
 {
 	pgrnwrm_flush_database();
 }
-#	endif
+#endif
 
 static void
 pgrnwrm_redo_create_table(XLogReaderState *record)
@@ -199,17 +196,17 @@ pgrnwrm_redo_create_table(XLogReaderState *record)
 									  ERROR);
 		}
 		{
-#	ifdef GRN_OBJ_REMOVE_ENSURE
+#ifdef GRN_OBJ_REMOVE_ENSURE
 			grn_ctx_remove(ctx,
 						   walRecord.name,
 						   walRecord.nameSize,
 						   GRN_OBJ_REMOVE_DEPENDENT | GRN_OBJ_REMOVE_ENSURE);
-#	else
+#else
 			grn_obj *table =
 				grn_ctx_get(ctx, walRecord.name, walRecord.nameSize);
 			if (table)
 				grn_obj_remove_dependent(ctx, table);
-#	endif
+#endif
 			PGrnCheck("%s failed to remove existing table: <%.*s>",
 					  tag,
 					  (int) walRecord.nameSize,
@@ -288,7 +285,7 @@ pgrnwrm_redo_create_column(XLogReaderState *record)
 								  GRN_TEXT_LEN(walRecord.type),
 								  ERROR);
 		{
-#	ifdef GRN_OBJ_REMOVE_ENSURE
+#ifdef GRN_OBJ_REMOVE_ENSURE
 			char fullColumnName[GRN_TABLE_MAX_KEY_SIZE];
 			snprintf(fullColumnName,
 					 GRN_TABLE_MAX_KEY_SIZE,
@@ -301,12 +298,12 @@ pgrnwrm_redo_create_column(XLogReaderState *record)
 						   fullColumnName,
 						   strlen(fullColumnName),
 						   GRN_OBJ_REMOVE_ENSURE);
-#	else
+#else
 			grn_obj *column =
 				grn_obj_column(ctx, table, walRecord.name, walRecord.nameSize);
 			if (column)
 				grn_obj_remove(ctx, column);
-#	endif
+#endif
 			PGrnCheck("%s failed to remove existing column: <%.*s>",
 					  tag,
 					  (int) walRecord.nameSize,
@@ -430,17 +427,17 @@ pgrnwrm_redo_rename_table(XLogReaderState *record)
 				(int) (walRecord.newNameSize),
 				walRecord.newName);
 		{
-#	ifdef GRN_OBJ_REMOVE_ENSURE
+#ifdef GRN_OBJ_REMOVE_ENSURE
 			grn_ctx_remove(ctx,
 						   walRecord.newName,
 						   walRecord.newNameSize,
 						   GRN_OBJ_REMOVE_DEPENDENT | GRN_OBJ_REMOVE_ENSURE);
-#	else
+#else
 			grn_obj *table =
 				grn_ctx_get(ctx, walRecord.newName, walRecord.newNameSize);
 			if (table)
 				grn_obj_remove_dependent(ctx, table);
-#	endif
+#endif
 			PGrnCheck("%s failed to remove existing table: <%.*s>",
 					  tag,
 					  (int) walRecord.newNameSize,
@@ -1112,7 +1109,6 @@ static RmgrData data = {
 	.rm_mask = NULL,
 	.rm_decode = NULL,
 };
-#endif
 
 void
 _PG_init(void)
@@ -1145,7 +1141,5 @@ _PG_init(void)
 							 NULL,
 							 NULL);
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	RegisterCustomRmgr(PGRN_WAL_RESOURCE_MANAGER_ID, &data);
-#endif
 }

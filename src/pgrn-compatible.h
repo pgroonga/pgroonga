@@ -25,10 +25,6 @@
 #	define PGRN_SUPPORT_WAL
 #endif
 
-#if PG_VERSION_NUM >= 150000
-#	define PGRN_SUPPORT_WAL_RESOURCE_MANAGER
-#endif
-
 #if PG_VERSION_NUM >= 160000
 #	define PGRN_HAVE_VARATT_H
 #endif
@@ -69,18 +65,6 @@ typedef Oid PGrnRelFileNumber;
 		pg_tablespace_ownercheck((tablespaceOid), (userOid))
 #	define pgrn_pg_class_ownercheck(relationOid, userOid)                     \
 		pg_class_ownercheck((relationOid), (userOid))
-#endif
-
-#if PG_VERSION_NUM >= 150000
-#	define PGRN_RELKIND_HAS_PARTITIONS(relkind) RELKIND_HAS_PARTITIONS(relkind)
-#	define PGRN_RELKIND_HAS_TABLE_AM(relkind) RELKIND_HAS_TABLE_AM(relkind)
-#else
-#	define PGRN_RELKIND_HAS_PARTITIONS(relkind)                               \
-		((relkind) == RELKIND_PARTITIONED_TABLE ||                             \
-		 (relkind) == RELKIND_PARTITIONED_INDEX)
-#	define PGRN_RELKIND_HAS_TABLE_AM(relkind)                                 \
-		((relkind) == RELKIND_RELATION || (relkind) == RELKIND_TOASTVALUE ||   \
-		 (relkind) == RELKIND_MATVIEW)
 #endif
 
 #if PG_VERSION_NUM >= 180000
