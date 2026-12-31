@@ -512,12 +512,6 @@ log_autovacuum_min_duration = 0
   end
 
   sub_test_case("WAL resource manager") do
-    setup def check_postgresql_version
-      if @postgresql.version < 15
-        omit("custom WAL resource manager is available since PostgreSQL 15")
-      end
-    end
-
     def shared_preload_libraries
       ["pgroonga_wal_resource_manager"] + super
     end

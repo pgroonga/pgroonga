@@ -36,10 +36,8 @@
 #include "pgrn-trace-log.h"
 #include "pgrn-value.h"
 #include "pgrn-variables.h"
+#include "pgrn-wal-custom.h"
 #include "pgrn-wal.h"
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
-#	include "pgrn-wal-custom.h"
-#endif
 #include "pgrn-writable.h"
 
 #include <access/amapi.h>
@@ -711,13 +709,11 @@ PGrnEnsureCrashSaferIfNeeded(void)
 	if (grn_ctx_get_wal_role(ctx) != GRN_WAL_ROLE_SECONDARY)
 		return;
 
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	if (PGrnWALResourceManagerIsRecovering())
 	{
 		PGrnCrashSaferPending = true;
 		return;
 	}
-#endif
 
 	if (!PGrnWALResourceManagerGetEnabled() ||
 		pgrn_crash_safer_statuses_has_main(pgrn_crash_safer_statuses_get()))
@@ -7546,12 +7542,7 @@ pgroonga_gettuple_internal(IndexScanDesc scan, ScanDirection direction)
 	if (scan->kill_prior_tuple && so->currentID != GRN_ID_NIL &&
 		PGrnIsWritable() &&
 		/* We can't wait for a flush process here. */
-		!PGrnCrashSaferPending
-	/* StandbyMode isn't exported on Windows in PostgreSQL < 15. */
-#if !defined(_WIN32) || PG_VERSION_NUM >= 150000
-		&& !StandbyMode
-#endif
-	)
+		!PGrnCrashSaferPending && !StandbyMode)
 	{
 		grn_id recordID;
 		uint64_t packedCtid;
@@ -8459,12 +8450,7 @@ pgroonga_build(Relation heap, Relation index, IndexInfo *indexInfo)
 		/* We don't need this but this is required for UNLOGGED table.
 		 * index_build() calls smgrexists(indexRelation->rd_smgr,
 		 * INIT_FORKNUM) without indexRelation->rd_smgr != NULL check. */
-#if PG_VERSION_NUM >= 150000
 		smgrcreate(RelationGetSmgr(index), INIT_FORKNUM, false);
-#else
-		RelationOpenSmgr(index);
-		smgrcreate(index->rd_smgr, INIT_FORKNUM, false);
-#endif
 	}
 
 	data.heap = heap;

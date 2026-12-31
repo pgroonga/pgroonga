@@ -493,7 +493,7 @@ PGrnRelkindToString(char relkind)
 static bool
 PGrnRelationIsTable(Relation relation)
 {
-	return PGRN_RELKIND_HAS_TABLE_AM(RelationGetForm(relation)->relkind);
+	return RELKIND_HAS_TABLE_AM(RelationGetForm(relation)->relkind);
 }
 
 /**

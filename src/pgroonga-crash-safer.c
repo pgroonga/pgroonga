@@ -12,9 +12,7 @@ static grn_ctx *ctx = NULL;
 #include "pgrn-file.h"
 #include "pgrn-log-level.h"
 #include "pgrn-value.h"
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
-#	include "pgrn-wal-custom.h"
-#endif
+#include "pgrn-wal-custom.h"
 
 #include <access/heapam.h>
 #include <access/tableam.h>
@@ -920,11 +918,7 @@ pgroonga_crash_safer_main_flush_all(void)
 static bool
 pgroonga_crash_safer_main_is_recovering(void)
 {
-#ifdef PGRN_SUPPORT_WAL_RESOURCE_MANAGER
 	return PGrnWALResourceManagerIsRecovering();
-#else
-	return false;
-#endif
 }
 
 static void

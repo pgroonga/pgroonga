@@ -200,7 +200,7 @@ pgroonga_list_broken_indexes(PG_FUNCTION_ARGS)
 			RelationClose(index);
 			continue;
 		}
-		if (PGRN_RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
+		if (RELKIND_HAS_PARTITIONS(index->rd_rel->relkind))
 		{
 			RelationClose(index);
 			continue;
