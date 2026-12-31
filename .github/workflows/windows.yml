@@ -313,6 +313,10 @@ jobs:
           bundler-cache: true
       - name: Run unit test
         run: |
+          # ruby/setup-ruby adds MSYS2's bin directory to PATH. MSYS2's
+          # PostgreSQL may be installed there for the pg gem. We need to
+          # use our PostgreSQL.
+          $Env:PATH = "$(Resolve-Path ..\pgsql\bin);${Env:PATH}"
           # TODO: Remove me when we fix test failure on Windows
           Remove-Item test\test-streaming-replication.rb
           bundle exec ruby `
