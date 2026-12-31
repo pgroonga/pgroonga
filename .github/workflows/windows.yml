@@ -25,8 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - postgresql-version-major: "14"
-            postgresql-version: "14.25-1"
           - postgresql-version-major: "15"
             postgresql-version: "15.20-1"
           - postgresql-version-major: "16"

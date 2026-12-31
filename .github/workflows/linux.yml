@@ -26,7 +26,6 @@ jobs:
       fail-fast: false
       matrix:
         label:
-          - PostgreSQL 14
           - PostgreSQL 15
           - PostgreSQL 16
           - PostgreSQL 17
@@ -34,8 +33,6 @@ jobs:
           - PostgreSQL 19
           - PostgreSQL 19 with Groonga main
         include:
-          - label: PostgreSQL 14
-            postgresql-version: "14"
           - label: PostgreSQL 15
             postgresql-version: "15"
           - label: PostgreSQL 16

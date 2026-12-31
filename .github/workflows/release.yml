@@ -98,8 +98,6 @@ jobs:
       matrix:
         # Keep in sync with packages/*/Rakefile:ubuntu_targets_default
         include:
-          - package: postgresql-14-pgroonga
-            code-name: jammy
           - package: postgresql-16-pgroonga
             code-name: noble
           - package: postgresql-18-pgroonga
