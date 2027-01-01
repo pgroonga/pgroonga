@@ -686,7 +686,7 @@ PGrnSequentialSearchExecute(void)
 
 		GRN_RECORD_SET(ctx, currentDatum->variable, currentDatum->recordID);
 		result = grn_expr_exec(ctx, currentDatum->expression, 0);
-		PGrnCheck("[sequential-search] failed to evaluate expression");
+		PGrnCheck("[sequential-search][execute] failed to evaluate expression");
 		GRN_OBJ_IS_TRUE(ctx, result, matched);
 	}
 
