@@ -407,7 +407,7 @@ PGrnIndexColumnSetSource(Relation index, grn_obj *indexColumn, grn_obj *source)
 	GRN_BULK_REWIND(&(buffers->sourceIDs));
 
 	sourceID = grn_obj_id(ctx, source);
-	GRN_UINT32_PUT(ctx, &(buffers->sourceIDs), sourceID);
+	GRN_RECORD_PUT(ctx, &(buffers->sourceIDs), sourceID);
 
 	PGrnIndexColumnSetSourceIDs(index, indexColumn, &(buffers->sourceIDs));
 }
