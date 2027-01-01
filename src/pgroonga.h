@@ -115,7 +115,7 @@
 #define PGRN_N_STRATEGIES PGrnSimilarDistanceConditionStrategyV2Number
 
 extern grn_ctx PGrnContext;
-static grn_ctx *ctx = &PGrnContext;
+static grn_ctx *ctx pg_attribute_unused() = &PGrnContext;
 extern grn_obj PGrnInspectBuffer;
 
 extern bool PGrnGroongaInitialized;
