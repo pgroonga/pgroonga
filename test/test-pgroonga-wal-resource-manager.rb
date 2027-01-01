@@ -523,7 +523,6 @@ EXPLAIN (COSTS OFF) #{select};
   end
 
   test "options: plugins" do
-    require_groonga_version(14, 0, 5)
     run_sql("CREATE TABLE memos (content text);")
     begin
       run_sql(<<-CREATE_INDEX)
@@ -786,7 +785,6 @@ SELECT pgroonga_command(
   end
 
   test "random crash" do
-    require_groonga_version(14, 0, 5)
     require_pgroonga_benchmark
 
     revert_synchronous_replication
