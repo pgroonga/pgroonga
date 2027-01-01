@@ -162,6 +162,60 @@ wal_log_hints = on
     OUTPUT
   end
 
+  # Redo after a crash starts from the last restartpoint. If the
+  # restartpoint is in the middle of building an index, Groonga files
+  # are newer than the restartpoint.
+  test "crash after checkpoint while building index" do
+    run_sql(<<-SQL)
+CREATE FUNCTION run_checkpoint() RETURNS void AS $$
+BEGIN
+  EXECUTE 'CHECKPOINT';
+END;
+$$ LANGUAGE plpgsql VOLATILE;
+    SQL
+    # CHECKPOINT isn't allowed in an IMMUTABLE function directly.
+    run_sql(<<-SQL)
+CREATE FUNCTION checkpoint_on(value text) RETURNS text AS $$
+BEGIN
+  IF value = 'checkpoint' THEN
+    PERFORM public.run_checkpoint();
+  END IF;
+  RETURN value;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+    SQL
+    run_sql("CREATE TABLE memos (content text);")
+    run_sql("INSERT INTO memos VALUES " +
+            "('PGroonga is good!'), ('checkpoint'), ('Groonga is good!');")
+    run_sql("CREATE INDEX memos_content ON memos " +
+            "USING pgroonga (checkpoint_on(content));")
+    # This creates a restartpoint for the checkpoint while building
+    # the index.
+    run_sql_standby("CHECKPOINT;")
+
+    output, _ = run_sql_standby(<<-SELECT)
+SELECT pid FROM pg_stat_activity WHERE backend_type = 'startup';
+    SELECT
+    pid = Integer(output[/\s+(\d+)$/, 1], 10)
+    Process.kill(:KILL, pid)
+    begin
+      stop_postgres_standby
+    rescue Helpers::CommandRunError
+    end
+    start_postgres_standby
+
+    select = "SELECT * FROM memos WHERE checkpoint_on(content) &@ 'good';"
+    assert_equal([<<-OUTPUT, ""], run_sql_standby(select))
+#{select}
+      content      
+-------------------
+ PGroonga is good!
+ Groonga is good!
+(2 rows)
+
+    OUTPUT
+  end
+
   test "text" do
     run_sql("CREATE TABLE memos (content text);")
     run_sql("CREATE INDEX memos_content ON memos USING pgroonga (content);")
