@@ -720,17 +720,15 @@ pgroonga_crash_safer_flush_one(Datum databaseInfoDatum)
 		grn_obj_flush_recursive(&ctx, db);
 	}
 
-	PGroongaCrashSaferGotSIGTERM = false;
+	/* We don't stop waiting by SIGTERM. postmaster may send SIGTERM
+	 * twice on shutdown: to this process and to its process group.
+	 * Client backends and background workers are also terminated on
+	 * shutdown. */
 	while (true)
 	{
 		int conditions;
 		uint32 n_using_processes;
 
-		if (PGroongaCrashSaferGotSIGTERM)
-		{
-			waitFinishedReason = "SIGTERM";
-			break;
-		}
 		if (!pgrn_file_exist(pgrnDatabasePath))
 		{
 			waitFinishedReason = "no database";
