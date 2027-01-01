@@ -137,6 +137,49 @@ pgrnwrm_flush_table(grn_obj *table)
 }
 #endif
 
+/* Redo may start in the middle of building an index when a checkpoint
+ * is done while building the index. Groonga files may be newer than
+ * the checkpoint. If the build is already finished in Groonga files,
+ * "BuildingSources${N}" was already renamed to "Sources${N}". We use
+ * "Sources${N}" for "BuildingSources${N}" in the case. */
+static grn_obj *
+pgrnwrm_lookup(const char *name, size_t nameSize, const char *tag)
+{
+	grn_obj *object;
+	char sourcesName[GRN_TABLE_MAX_KEY_SIZE];
+
+	object = grn_ctx_get(ctx, name, nameSize);
+	if (object)
+		return object;
+
+	if (nameSize > PGrnBuildingSourcesTableNamePrefixLength &&
+		memcmp(name,
+			   PGrnBuildingSourcesTableNamePrefix,
+			   PGrnBuildingSourcesTableNamePrefixLength) == 0)
+	{
+		snprintf(sourcesName,
+				 sizeof(sourcesName),
+				 "%s%.*s",
+				 PGrnSourcesTableNamePrefix,
+				 (int) (nameSize - PGrnBuildingSourcesTableNamePrefixLength),
+				 name + PGrnBuildingSourcesTableNamePrefixLength);
+		object = grn_ctx_get(ctx, sourcesName, -1);
+		if (object)
+		{
+			GRN_LOG(ctx,
+					GRN_LOG_DEBUG,
+					PGRN_TAG ": %s use <%s> for <%.*s>: already renamed",
+					tag,
+					sourcesName,
+					(int) nameSize,
+					name);
+			return object;
+		}
+	}
+
+	return PGrnLookupWithSize(name, nameSize, ERROR);
+}
+
 static void
 pgrnwrm_redo_create_table(XLogReaderState *record)
 {
@@ -278,9 +321,9 @@ pgrnwrm_redo_create_column(XLogReaderState *record)
 				walRecord.flags,
 				(int) GRN_TEXT_LEN(walRecord.type),
 				GRN_TEXT_VALUE(walRecord.type));
-		table = PGrnLookupWithSize(GRN_TEXT_VALUE(walRecord.table),
-								   GRN_TEXT_LEN(walRecord.table),
-								   ERROR);
+		table = pgrnwrm_lookup(GRN_TEXT_VALUE(walRecord.table),
+							   GRN_TEXT_LEN(walRecord.table),
+							   tag);
 		type = PGrnLookupWithSize(GRN_TEXT_VALUE(walRecord.type),
 								  GRN_TEXT_LEN(walRecord.type),
 								  ERROR);
@@ -376,7 +419,7 @@ pgrnwrm_redo_set_sources(XLogReaderState *record)
 			const char *name;
 			uint32_t nameSize = grn_vector_get_element(
 				ctx, walRecord.sourceNames, i, &name, NULL, NULL);
-			grn_obj *source = PGrnLookupWithSize(name, nameSize, ERROR);
+			grn_obj *source = pgrnwrm_lookup(name, nameSize, tag);
 			grn_id sourceID = grn_obj_id(ctx, source);
 			GRN_RECORD_PUT(ctx, &sourceIDs, sourceID);
 		}
@@ -426,6 +469,20 @@ pgrnwrm_redo_rename_table(XLogReaderState *record)
 				walRecord.name,
 				(int) (walRecord.newNameSize),
 				walRecord.newName);
+		/* See pgrnwrm_lookup() for why this may be already renamed. */
+		if (!grn_ctx_get(ctx, walRecord.name, walRecord.nameSize) &&
+			grn_ctx_get(ctx, walRecord.newName, walRecord.newNameSize))
+		{
+			GRN_LOG(ctx,
+					GRN_LOG_DEBUG,
+					PGRN_TAG ": %s skip: already renamed: <%.*s> -> <%.*s>",
+					tag,
+					(int) (walRecord.nameSize),
+					walRecord.name,
+					(int) (walRecord.newNameSize),
+					walRecord.newName);
+		}
+		else
 		{
 #ifdef GRN_OBJ_REMOVE_ENSURE
 			grn_ctx_remove(ctx,
@@ -442,11 +499,12 @@ pgrnwrm_redo_rename_table(XLogReaderState *record)
 					  tag,
 					  (int) walRecord.newNameSize,
 					  walRecord.newName);
+			table =
+				PGrnLookupWithSize(walRecord.name, walRecord.nameSize, ERROR);
+			PGrnRenameTableRawWithSize(
+				table, walRecord.newName, walRecord.newNameSize);
+			pgrnwrm_flush_database();
 		}
-		table = PGrnLookupWithSize(walRecord.name, walRecord.nameSize, ERROR);
-		PGrnRenameTableRawWithSize(
-			table, walRecord.newName, walRecord.newNameSize);
-		pgrnwrm_flush_database();
 	}
 	PG_FINALLY();
 	{
@@ -636,8 +694,8 @@ pgrnwrm_redo_insert(XLogReaderState *record)
 				(int) (walRecord.tableNameSize),
 				walRecord.tableName,
 				PGrnInspect(walRecord.tuple.columnNames));
-		insertData.table = PGrnLookupWithSize(
-			walRecord.tableName, walRecord.tableNameSize, ERROR);
+		insertData.table =
+			pgrnwrm_lookup(walRecord.tableName, walRecord.tableNameSize, tag);
 		insertData.tableName = walRecord.tableName;
 		insertData.tableNameSize = walRecord.tableNameSize;
 		insertData.tuple = &(walRecord.tuple);
@@ -677,8 +735,8 @@ pgrnwrm_redo_delete(XLogReaderState *record)
 		PGrnWALRecordDeleteRead(&walRecord, &raw);
 
 		pgrnwrm_redo_setup(&data, tag);
-		table = PGrnLookupWithSize(
-			walRecord.tableName, walRecord.tableNameSize, ERROR);
+		table =
+			pgrnwrm_lookup(walRecord.tableName, walRecord.tableNameSize, tag);
 		GRN_LOG(ctx,
 				GRN_LOG_DEBUG,
 				PGRN_TAG ": %s %X/%08X %u(%s)/%u %s",
@@ -859,8 +917,8 @@ pgrnwrm_redo_bulk_insert(XLogReaderState *record)
 				(int) (walRecord.tableNameSize),
 				walRecord.tableName,
 				PGrnInspect(walRecord.tuple.columnNames));
-		insertData.table = PGrnLookupWithSize(
-			walRecord.tableName, walRecord.tableNameSize, ERROR);
+		insertData.table =
+			pgrnwrm_lookup(walRecord.tableName, walRecord.tableNameSize, tag);
 		insertData.tableName = walRecord.tableName;
 		insertData.tableNameSize = walRecord.tableNameSize;
 		while (PGrnWALRecordBulkInsertReadNext(&walRecord, &raw))
