@@ -262,6 +262,18 @@ module Helpers
                   "--username", primary.replication_user,
                   "--write-recovery-conf",
                   "--verbose")
+      if windows?
+        # pg_ctl runs postgres with a restricted token that doesn't have
+        # the Administrators group. pg_basebackup doesn't use a
+        # restricted token. So the postgres can't access files created
+        # by pg_basebackup when we run it as an administrator.
+        run_command("icacls",
+                    @dir.tr("/", "\\"),
+                    "/grant",
+                    "#{ENV["USERNAME"]}:(OI)(CI)F",
+                    "/T",
+                    "/Q")
+      end
       conf = StringIO.new
       conf.puts("application_name = 'standby'")
       conf.puts("cluster_name = 'standby'")
@@ -437,10 +449,26 @@ module Helpers
         "--echo-all",
         "--no-psqlrc",
       ]
+      sql_files = []
       sqls.each do |sql|
-        command_line << "--command" << sql
+        if windows? and not sql.ascii_only?
+          # Command line arguments on Windows can't have characters
+          # that aren't in the current code page.
+          sql_file = Tempfile.new(["pgroonga-test", ".sql"], binmode: true)
+          sql_file.write(sql)
+          sql_file.close
+          sql_files << sql_file
+          command_line << "--file" << sql_file.path
+        else
+          command_line << "--command" << sql
+        end
       end
-      output, error = run_command(*command_line, &block)
+      command_line << "--set" << "ON_ERROR_STOP=1" unless sql_files.empty?
+      begin
+        output, error = run_command(*command_line, &block)
+      ensure
+        sql_files.each(&:close!)
+      end
       output = normalize_output(output)
       [output, error]
     end
@@ -581,7 +609,6 @@ pgroonga.enable_wal = yes
 
     def setup_standby_db
       @postgresql_standby = nil
-      omit("TODO: Support Windows") if windows?
       @postgresql_standby = PostgreSQL.new(@tmp_dir)
       options = {
         shared_preload_libraries: shared_preload_libraries_standby,
