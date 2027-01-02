@@ -576,6 +576,7 @@ pgroonga.enable_wal = no
       # standby. pgroonga_crash_safer must not start flush processes
       # until the standby is promoted.
       test "flush after promotion" do
+        omit("ps -o isn't available on Windows") if windows?
         setup_memos
         assert_equal(["1", []],
                      [count_standby, flush_processes_standby])
